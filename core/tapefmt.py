@@ -583,8 +583,16 @@ RES_FLOOR = 0xE1A00                    # RES.BIN starts here (first clean spot f
 SAFE_MODE = "tail"  # how frames dodge unconfirmed key bytes: tail / seg (back-to-back frames), gap (TV ignores it), None
 DEFAULT_TITLE = 21   # factory titles are 0-32; T1-021 is the longest factory tape (34.9 s). 900 made the TV stop early.
 MAX_SECONDS = 35.0    # longest factory tape is 34.9 s (349 frames)
-LONG_MAX_SECONDS = 110.0   # long mode (experimental): audio must end before the bad zone at 0xB0000 (~116 s at 48 kbps)
-FPS_CHOICES = (10, 5)      # factory tapes are 10 fps; 5 fps (if the TV honours the header) halves the video size
+LONG_MAX_SECONDS = 102.4   # 512 frames at 5 fps (audio could go to ~116 s before the bad zone at 0xB0000)
+FPS_CHOICES = (10, 9, 8, 7, 6, 5)   # factory tapes are 10 fps; the TV honours the header's fps (5 fps confirmed, test P)
+# The TV's frame list holds exactly 512 entries: 512 frames played (test Q); 513, 569, 570 and 600 cut out
+# immediately (tests R, S, T, L).
+MAX_FRAMES = 512
+
+
+def auto_fps(seconds: float) -> int:
+    """Smoothest frame rate (10 down to 5) that keeps a clip within the TV's 512 frames."""
+    return max(5, min(10, int(MAX_FRAMES / max(1.0, seconds) + 1e-6)))
 _BAD = None
 
 
@@ -865,6 +873,9 @@ def build_image(mp3: bytes, frames: list[bytes], title: int, ks: Keystore, seria
         raise TapeError(f"{len(big)} frame(s) are bigger than any factory frame ({MAX_FRAME} bytes); the TV would stop on them.")
     if mp3_frames(mp3) * 0.036 < len(frames) / fps:
         raise TapeError("The audio is shorter than the video; the TV expects audio to last at least as long.")
+    if len(frames) > MAX_FRAMES:
+        raise TapeError(f"The TV only accepts up to {MAX_FRAMES} frames ({MAX_FRAMES / fps:.0f} s at {fps} fps); "
+                        f"this clip has {len(frames)}. Shorten it{' or use 5 fps' if fps == 10 else ''}.")
     if len(frames) > LONG_MAX_SECONDS * fps + 1:
         raise TapeError(f"Clips can be at most {LONG_MAX_SECONDS:.0f} seconds (the audio has to fit before the bad zone).")
     filler, shape = 0, {}

@@ -5,7 +5,7 @@ Run:  python app.py             (opens its own window; needs pywebview)
 """
 from __future__ import annotations
 
-APP_VERSION = "1.0"
+APP_VERSION = "1.2"
 
 import io
 import json
@@ -213,12 +213,13 @@ def encoder_estimate(start, dur, fit, fps=tf.FPS):
         sample += media.extract_frames(e["src"], t, 0.1, fit)[:1]
     avg = sum(len(media.jpeg_frame(f, 90)) for f in sample) / max(1, len(sample))
     video = int((tf.MAX_SECTORS * tf.SECTOR - tf.RES_FLOOR) * 0.93)   # video space after the bad zone, minus filler
-    mx = min(video / (avg * fps + 8 * fps), tf.LONG_MAX_SECONDS)   # seconds at quality 90
+    limit = min(tf.LONG_MAX_SECONDS, tf.MAX_FRAMES / fps)
+    mx = min(video / (avg * fps + 8 * fps), limit)                 # seconds at quality 90
     q_at = {}
     for q in (60, 40, 25, 15):                                   # rough length at lower qualities
         a_q = sum(len(media.jpeg_frame(f, q)) for f in sample) / max(1, len(sample))
-        q_at[q] = round(min(video / (a_q * fps + 8 * fps), tf.LONG_MAX_SECONDS), 1)
-    return dict(avg_frame=int(avg), max_seconds_q90=round(mx, 1), fits_q90=dur <= mx, limit=tf.LONG_MAX_SECONDS,
+        q_at[q] = round(min(video / (a_q * fps + 8 * fps), limit), 1)
+    return dict(avg_frame=int(avg), max_seconds_q90=round(mx, 1), fits_q90=dur <= mx, limit=round(limit, 1),
                 factory_max=tf.MAX_SECONDS, seconds_at_q=q_at)
 
 
@@ -229,12 +230,15 @@ def encoder_encode(progress, opts):
     start, dur = float(opts["start"]), float(opts["duration"])
     if dur < 1:
         raise tf.TapeError("The clip must be at least 1 second long.")
-    if dur > tf.LONG_MAX_SECONDS + 0.01:
-        raise tf.TapeError(f"Clips can be at most {tf.LONG_MAX_SECONDS:.0f} seconds. Shorten the selection.")
     fit = opts.get("fit", "crop")
-    fps = int(opts.get("fps") or tf.FPS)
+    f = opts.get("fps") or "auto"
+    fps = tf.auto_fps(dur) if f == "auto" else int(f)
     if fps not in tf.FPS_CHOICES:
         fps = tf.FPS
+    limit = min(tf.LONG_MAX_SECONDS, tf.MAX_FRAMES / fps)
+    if dur > limit + 0.01:
+        raise tf.TapeError(f"At {fps} fps a tape holds at most {limit:.0f} s (the TV accepts up to {tf.MAX_FRAMES} frames). "
+                           f"Shorten the selection{' or switch to 5 fps' if fps == 10 else ''}.")
     progress(0.02, "Encoding audio")
     mp3 = media.encode_mp3(e["src"], start, dur, bool(opts.get("normalize", True)), e["info"]["has_audio"])
     progress(0.10, "Grabbing frames")
@@ -407,8 +411,10 @@ class H(BaseHTTPRequestHandler):
                     return self._err("File not found.")
                 return self._json(dict(job=start_job(encoder_load, path)))
             if p == "/api/encoder/estimate":
-                return self._json(encoder_estimate(float(body["start"]), float(body["duration"]), body.get("fit", "crop"),
-                                                  int(body.get("fps") or tf.FPS)))
+                f = body.get("fps") or "auto"
+                d_ = float(body["duration"])
+                return self._json(encoder_estimate(float(body["start"]), d_, body.get("fit", "crop"),
+                                                  tf.auto_fps(d_) if f == "auto" else int(f)))
             if p == "/api/encoder/encode":
                 return self._json(dict(job=start_job(encoder_encode, body)))
             if p == "/api/flasher/detect":

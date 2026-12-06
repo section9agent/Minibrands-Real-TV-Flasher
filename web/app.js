@@ -166,7 +166,9 @@ const Encoder = (() => {
   const x2t = (x) => Math.max(0, Math.min(D, (x / tl.clientWidth) * D));
   const t2p = (t) => `${(t / (D || 1)) * 100}%`;
   const fit = () => $("input[name=fit]:checked").value;
-  const fps = () => +$("input[name=fps]:checked").value;
+  const MAXF = 512;                       // the TV's frame list holds 512 entries
+  const autoFps = () => $("#e-fps").value === "auto";
+  const fps = () => autoFps() ? Math.max(5, Math.min(10, Math.floor(MAXF / Math.max(1, tout - tin) + 1e-6))) : +$("#e-fps").value;
 
   function layout() {
     const len = tout - tin;
@@ -176,6 +178,7 @@ const Encoder = (() => {
     let note = `${fmt(tin)} → ${fmt(tout)}  (${len.toFixed(1)} s)`;
     $("#e-clip").textContent = note;
     const capEl = $("#e-cap");
+    $("#e-fpsnote").textContent = autoFps() ? `→ ${fps()} fps for this clip` : "";
     // rough quality the clip will land at
     let qNote = "full quality";
     if (len > maxQ90 * 1.02) {
@@ -184,7 +187,7 @@ const Encoder = (() => {
       qNote = q ? `quality about ${q}` : "very low quality";
     }
     const longNote = len > FACTORY + 0.01 ? ` · <span style="color:var(--sun1)">longer than any factory tape (${FACTORY} s): experimental, not tested on the TV yet</span>` : "";
-    if (len > LIMIT + 0.01) capEl.innerHTML = `<span style="color:var(--pink)">too long: tapes can hold at most ${LIMIT} s</span>`;
+    if (len > LIMIT + 0.01) capEl.innerHTML = `<span style="color:var(--pink)">too long: at ${fps()} fps a tape holds at most ${LIMIT} s (the TV accepts up to 512 frames)${!autoFps() && fps() > 5 ? " — try Auto or a lower frame rate" : ""}</span>`;
     else if (len > maxQ90 * 1.02 && !Object.values(qAt).some((s) => len <= s * 1.02)) capEl.innerHTML = `<span style="color:var(--pink)">probably too long even at the lowest quality${fps() === 10 ? " — try 5 fps" : ""}</span>${longNote}`;
     else if (len > maxQ90 * 1.02) capEl.innerHTML = `<span style="color:var(--sun1)">${qNote}: picture quality will be lowered to fit</span>${longNote}`;
     else capEl.innerHTML = `about <b>${maxQ90.toFixed(0)} s</b> at full quality ✓${longNote}`;
@@ -201,7 +204,7 @@ const Encoder = (() => {
   }
   window.addEventListener("resize", guide);
   $$("input[name=fit]").forEach((r) => (r.onchange = () => { guide(); estimate(); }));
-  $$("input[name=fps]").forEach((r) => (r.onchange = () => estimate()));
+  $("#e-fps").onchange = () => estimate();
 
   async function estimate() {
     if (!src) return;
@@ -209,7 +212,7 @@ const Encoder = (() => {
     try {
       const len = Math.max(1, tout - tin);
       const r = await api("/api/encoder/estimate", { start: tin, duration: len, fit: fit(), fps: fps() });
-      maxQ90 = r.max_seconds_q90; LIMIT = r.limit || LIMIT; FACTORY = r.factory_max || FACTORY; qAt = r.seconds_at_q || {};
+      maxQ90 = r.max_seconds_q90; LIMIT = autoFps() ? MAXF / 5 : (r.limit || LIMIT); FACTORY = r.factory_max || FACTORY; qAt = r.seconds_at_q || {};
     } catch (e) {}
     layout();
   }
@@ -263,7 +266,7 @@ const Encoder = (() => {
   $("#e-encode").onclick = async () => {
     v.pause();
     $("#e-result").hidden = true;
-    if (tout - tin > LIMIT + 0.01) { const el = $("#e-job2"); el.hidden = false; el.className = "job err"; el.textContent = `Tapes hold at most ${LIMIT} seconds. Drag the end handle in.`; return; }
+    if (tout - tin > LIMIT + 0.01) { const el = $("#e-job2"); el.hidden = false; el.className = "job err"; el.textContent = `At ${fps()} fps a tape holds at most ${LIMIT} seconds. Drag the end handle in${!autoFps() && fps() > 5 ? " or pick Auto / a lower frame rate" : ""}.`; return; }
     const body = { start: tin, duration: tout - tin, fit: fit(), fps: fps(), normalize: $("#e-norm").checked,
                    title: +$("#e-title").value || 21, name: $("#e-name").value };
     $("#e-encode").disabled = true;
@@ -273,7 +276,7 @@ const Encoder = (() => {
       el.hidden = false;
       el.className = "result" + (r.quality < 90 || r.risky ? " warn" : "");
       el.innerHTML = `<div>Saved <b>${esc(r.name)}</b> · ${r.seconds} s · ${r.frames} frames at ${r.fps} fps · picture quality ${r.quality}${r.quality < 90 ? " (lowered to fit)" : ""} · largest frame ${r.max_frame.toLocaleString()} bytes · ${r.free_kb} KB free</div>
-        ${r.long || r.fps !== 10 ? `<div class="dim" style="margin-top:6px;color:var(--sun1)">Experimental: ${r.long ? "longer than any factory tape" : ""}${r.long && r.fps !== 10 ? " and " : ""}${r.fps !== 10 ? "5 fps (only works if the TV reads the frame rate from the tape)" : ""}. Tell us how it plays!</div>` : ""}
+        ${r.fps !== 10 ? `<div class="dim" style="margin-top:6px">Saved at ${r.fps} fps so it fits the TV's 512-frame limit. Motion is a little choppier than factory tapes (10 fps).</div>` : ""}
         ${r.risky ? `<div class="dim" style="margin-top:6px">${r.risky} of ${r.frames} frames sit on parts of the tape where the scrambling key isn't fully confirmed yet. They may show small glitches on the TV.</div>` : `<div class="dim" style="margin-top:6px">Every frame is laid out around the unconfirmed parts of the tape.${r.squeezed ? ` ${r.squeezed} frame(s) had to be made lower quality to squeeze between them.` : ""}</div>`}
         <div class="row"><button class="btn ghost" id="e-toplayer">▶ Preview in Player</button><button class="btn hot" id="e-toflash">⚡ Send to Flasher</button></div>`;
       $("#e-toplayer").onclick = () => { showTab("player"); $("#p-path").value = r.path; Player.open(r.path).catch(() => {}); };

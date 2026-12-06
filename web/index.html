@@ -12,7 +12,7 @@
 <div class="sky"></div><div class="sun"></div><div class="grid"></div>
 
 <header>
-  <div class="logo">MINIBRANDS REAL TV <span>FLASHER</span> <small class="ver">v1.0</small></div>
+  <div class="logo">MINIBRANDS REAL TV <span>FLASHER</span> <small class="ver">v1.2</small></div>
   <nav>
     <button class="tab active" data-tab="player">▶ Player</button>
     <button class="tab" data-tab="encoder">◉ Encoder</button>
@@ -93,11 +93,15 @@
             <label><input type="radio" name="fit" value="fit"> Fit (bars)</label>
             <label><input type="radio" name="fit" value="stretch"> Stretch</label>
           </div>
-          <div class="seg">
-            <span>Frame rate</span>
-            <label><input type="radio" name="fps" value="10" checked> 10 fps (factory)</label>
-            <label title="Halves the video size so longer clips keep a clear picture. Only works if the TV reads the frame rate from the tape (not confirmed yet).">
-              <input type="radio" name="fps" value="5"> 5 fps (longer clips, experimental)</label>
+          <div class="row tight">
+            <label class="lbl" title="The TV holds at most 512 frames per tape. Auto keeps 10 fps (like factory tapes) up to 51.2 s and lowers the frame rate just enough for longer clips (down to 5 fps = 102.4 s).">Frame rate
+              <select id="e-fps">
+                <option value="auto" selected>Auto (smoothest that fits)</option>
+                <option value="10">10 fps (factory)</option>
+                <option value="9">9 fps</option><option value="8">8 fps</option><option value="7">7 fps</option>
+                <option value="6">6 fps</option><option value="5">5 fps</option>
+              </select></label>
+            <span class="dim" id="e-fpsnote"></span>
           </div>
           <label class="check"><input type="checkbox" id="e-norm" checked> Even out the volume</label>
           <div class="row tight">

@@ -409,8 +409,9 @@ Learned by flashing test images to a real tape (section 9):
 | **Bytes after a JPEG's end marker are ignored.** | "Tail" filler (zeros, then a second `FFD9`) plays fine (tests C–G). |
 | **A JPEG comment (COM) segment after APP0 is skipped.** | "Seg" filler plays fine up to the tape-specific areas (tests D–G). |
 | **Video reads don't starve the audio at normal loads.** | Test G's busiest 3/5/10-frame stretches use at most ~60% of what factory tapes demand, and the 13 s area is ordinary. |
-| **There is a frame-count limit, between 507 and 600.** More frames → playback cuts out immediately. Not a 4 KB header buffer (506 frames played). | Tests K, L, I, N, O |
-| **Playback ends when the video ends**, even if the audio is longer. Long audio (60 s) itself is fine. | Test M |
+| **A tape can hold at most 512 frames.** 512 plays; 513 or more and playback cuts out immediately. It's a fixed 512-entry frame list, not a byte limit on the header (506 frames = 4,104 B and 512 = 4,152 B both play). So the longest clip is **51.2 s at 10 fps**. | Tests K, L, I, N, O, Q, R, S, T |
+| **Playback ends when the video ends**, even if the audio is longer. Long audio (60–100 s) itself is fine. | Tests M, P |
+| **The fps field in the `RES.BIN` header is honoured.** 5 fps plays at the right speed, so longer clips trade smoothness for length: 512 frames = 51.2 s at 10 fps, 64 s at 8 fps, 85.3 s at 6 fps, **102.4 s at 5 fps**. | Test P |
 | **Damaged picture data = a glitch; damaged frame header or end marker = playback stops.** | Glitches at 0.9–1.0 s kept playing; damage to frame 40's header (test A) or the end of a frame (test D) stopped it. |
 | **Frames must be stored rotated (128×160).** | A test with frames rotated twice (160×128) showed garbage. |
 
@@ -467,11 +468,11 @@ Clip: a 30 s music video (300 frames). All tests on the same physical tape.
 | **M** | **30 s video (300 frames) + 60 s audio** | **Played, stopped at 30 s** | 60 s of audio is accepted. **Playback ends when the video ends**, whatever the audio length |
 | **N** | 505 frames (header + table = exactly 4,096 B) | **Played ~50 s, all the way** | |
 | **O** | 506 frames (4,104 B) | **Played ~50 s, all the way** | **Not** a 4 KB header buffer. Limit is 507–600 frames |
-| Q *(pending)* | 512 frames (4,152 B) | | Q plays and R doesn't → limit is 512 entries |
-| R *(pending)* | 513 frames (4,160 B) | | |
-| S *(pending)* | 569 frames (4,608 B = 9 × 512) | | S plays and T doesn't → a 4.5 KB (9-sector) header buffer |
-| T *(pending)* | 570 frames (4,616 B) | | |
-| P *(pending)* | **5 fps**, 300 frames = 60 s, audio 60 s | | Plays 60 s at normal speed → the TV honours the fps field. Stops at 30 s / runs fast → it ignores it |
+| **Q** | 512 frames (4,152 B) | **Played all the way (~51 s)** | |
+| **R** | 513 frames (4,160 B) | **Cut out immediately** | **The TV's frame list holds exactly 512 entries** |
+| S | 569 frames (4,608 B = 9 × 512) | Cut out immediately | (consistent with the 512 limit) |
+| T | 570 frames (4,616 B) | Cut out immediately | (consistent with the 512 limit) |
+| **P** | **5 fps**, 300 frames = 60 s, audio 60 s | **Played the whole 60 s** | **The TV honours the fps field in the header.** If it ignored it, the video would have run at 10 fps and stopped at 30 s (playback ends with the video, test M) |
 | J *(planned)* | The same clip at 5 fps | *(pending)* | Does the TV honour the fps field in the header? |
 | H | G tail with the 1,568 audio bytes in `0x1C000–0x1C5FF` and `0x1C700–0x1C71F` scrambled with the plain 4 KB keystream instead | *(pending)* | If clean: this tape uses the "plain" variant in the audio window |
 
@@ -479,17 +480,17 @@ Clip: a 30 s music video (300 frames). All tests on the same physical tape.
 
 ## 10. The app: Minibrands Real TV Flasher
 
-**Current version: 1.0.** A desktop app (Python) for **Windows and Linux** (SteamOS included) with three parts:
+**Current version: 1.2.** A desktop app (Python) for **Windows and Linux** (SteamOS included) with three parts:
 
 - **Player:** opens a tape dump or encoded image like a media player. Rotates frames upright, plays the
   MP3 in sync, marks frames that fail the strict JPEG check, can export to MP4.
 - **Encoder:** loads any video format (via ffmpeg), has a draggable in/out trimmer and crop/fit/stretch
   options, fits quality to the tape, and builds the image with the safe layout in section 8.
-  - **Long mode:** capped at **506 frames** (the most proven on the TV; the true limit is 507–600): **~50 s at
-    10 fps**, ~101 s at 5 fps. The audio could go to ~116 s, but frames are the real limit. Quality can drop to 10 for
+  - **Length:** capped at **512 frames**, the TV's hard limit, and up to **102.4 s** overall.
+  - **Frame rate: Auto** (default) keeps 10 fps up to 51.2 s and then lowers it just enough to fit:
+    60 s → 8 fps, 80 s → 6 fps, 100 s → 5 fps. Manual 10–5 fps is also available. 5 fps is confirmed on the
+    TV (test P); 6–9 fps use the same header field. The audio could go to ~116 s, but frames are the real limit. Quality can drop to 10 for
     long clips. The trimmer shows the expected quality and the limit for the chosen frame rate.
-  - **Frame rate:** 10 fps (factory) or **5 fps**, which halves the video size. 5 fps only works if the
-    TV reads the fps field from the `RES.BIN` header (not confirmed yet).
   - Rough capacity with real footage (music video, ~3.6 KB/frame at q80): 60 s at 10 fps ≈ quality 40;
     90 s at 5 fps ≈ quality 55. A worst-case busy test pattern gave 60 s @ 10 fps → q13 and 90 s @ 5 fps → q25;
     90 s @ 10 fps doesn't fit for that kind of footage.
@@ -503,8 +504,9 @@ toolkit works.
 
 **Builds:** one PyInstaller recipe (`minibrands.spec`) is used by `Build Windows exe.bat`, `build_linux.sh`
 and the GitHub Actions workflow (`.github/workflows/build.yml`). The workflow builds **Windows x64** (zip)
-and **Linux x64** (tar.gz, Ubuntu 22.04 base for wide compatibility) from the Actions tab. Pushing a `v*` tag
-also creates a **draft release** with both attached. The Linux build is trimmed to the Qt parts the web
+and **Linux x64** (tar.gz, Ubuntu 22.04 base for wide compatibility) and creates a **draft release** with
+both attached, either from the Actions tab (**Run workflow**, with a version box, default 1.2) or by pushing a
+`v*` tag. The release text comes from `RELEASE_NOTES_v<version>.md`. The Linux build is trimmed to the Qt parts the web
 engine needs, but it's still ~240 MB compressed because it carries a whole Chromium engine. On Linux,
 flashing needs serial-port access (`uucp` group on SteamOS/Arch, `dialout` on Debian/Ubuntu), and the app
 says so if the port is refused. **Keep the repository private if it contains the keystore** (`data/keystore.npz`
@@ -596,8 +598,11 @@ These ate a lot of time, so they're listed here to save the next person:
 - [ ] Optional shortcut: dump the TV firmware through the DM/DP pads with jl-uboot-tool.
 - [ ] Clips shorter than ~15 s avoid the audio window completely; consider offering that as an option.
 - [x] Long clips past 35 s play (test K, 40 s).
-- [ ] Pin down the frame limit (tests Q–T; 506 proven, 600 fails) and whether 5 fps works (test P).
-- [ ] Long mode, old note: confirm the TV honours 5 fps. Long clips cross more
+- [x] Frame limit found: **512 frames** (tests Q/R).
+- [x] 5 fps works (test P): clips can reach 102.4 s.
+- [ ] Spot-check one of 6–9 fps on the TV (same header field, expected to work).
+- [ ] Long clips cross more audio windows (~15, 37, 59, 81 s): confirm the glitches and fix them with test H's result.
+ Long clips cross more
       audio windows (about every 21.8 s of audio: ~15, 37, 59, 81 s), so expect a glitch at each until the
       window issue is solved.
 
@@ -619,7 +624,7 @@ minibrands-real-tv-flasher/
 │   ├── minibrands.spec       PyInstaller recipe shared by every build
 │   ├── Build Windows exe.bat
 │   ├── build_linux.sh
-│   └── RELEASE_NOTES_v1.0.md
+│   └── RELEASE_NOTES_v1.2.md
 ├── tools/
 │   ├── tape_tool.py          PC-side reader/writer
 │   └── tapefw.py             RP2040 MicroPython 2-wire SPI firmware (sent at runtime)
