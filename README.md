@@ -477,7 +477,7 @@ Wireing on the Pi Zero<br>
 WAVESHARE_RP2040_ZERO-20260824-v1.29.0.uf2 is the firmware used on the Pi Zero
 
 **Amazon links:**
-Pi Zero - <https://a.co/d/00jnzTXN>
+Pi Zero - <https://a.co/d/00jnzTXN><br>
 Brake out boards - <https://a.co/d/0dZuDpC0>
 
 ## 12. Legal note
