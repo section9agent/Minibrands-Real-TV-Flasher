@@ -409,7 +409,7 @@ Learned by flashing test images to a real tape (section 9):
 | **Bytes after a JPEG's end marker are ignored.** | "Tail" filler (zeros, then a second `FFD9`) plays fine (tests C–G). |
 | **A JPEG comment (COM) segment after APP0 is skipped.** | "Seg" filler plays fine up to the tape-specific areas (tests D–G). |
 | **Video reads don't starve the audio at normal loads.** | Test G's busiest 3/5/10-frame stretches use at most ~60% of what factory tapes demand, and the 13 s area is ordinary. |
-| **There is a frame-count limit, between 400 and 600.** More frames → playback cuts out immediately. Probably a 4 KB buffer for the `RES.BIN` header + frame table (= 505 frames). | Tests K, L, I |
+| **There is a frame-count limit, between 507 and 600.** More frames → playback cuts out immediately. Not a 4 KB header buffer (506 frames played). | Tests K, L, I, N, O |
 | **Playback ends when the video ends**, even if the audio is longer. Long audio (60 s) itself is fine. | Test M |
 | **Damaged picture data = a glitch; damaged frame header or end marker = playback stops.** | Glitches at 0.9–1.0 s kept playing; damage to frame 40's header (test A) or the end of a frame (test D) stopped it. |
 | **Frames must be stored rotated (128×160).** | A test with frames rotated twice (160×128) showed garbage. |
@@ -465,8 +465,12 @@ Clip: a 30 s music video (300 frames). All tests on the same physical tape.
 | **K** | Music video looped to **40 s, 400 frames** (table 3.2 KB), audio 40 s | **Played all 40 s** | Longer than any factory tape works. 400 frames is fine |
 | **L** | **60 s, 600 frames** (table 4.8 KB), audio 60 s | **Cut out immediately** | Too many frames |
 | **M** | **30 s video (300 frames) + 60 s audio** | **Played, stopped at 30 s** | 60 s of audio is accepted. **Playback ends when the video ends**, whatever the audio length |
-| N *(pending)* | 505 frames (header + table = exactly 4,096 B) | | Tests the "4 KB header buffer" theory |
-| O *(pending)* | 506 frames (4,104 B) | | If N plays and O cuts out, the limit is exactly 505 frames |
+| **N** | 505 frames (header + table = exactly 4,096 B) | **Played ~50 s, all the way** | |
+| **O** | 506 frames (4,104 B) | **Played ~50 s, all the way** | **Not** a 4 KB header buffer. Limit is 507–600 frames |
+| Q *(pending)* | 512 frames (4,152 B) | | Q plays and R doesn't → limit is 512 entries |
+| R *(pending)* | 513 frames (4,160 B) | | |
+| S *(pending)* | 569 frames (4,608 B = 9 × 512) | | S plays and T doesn't → a 4.5 KB (9-sector) header buffer |
+| T *(pending)* | 570 frames (4,616 B) | | |
 | P *(pending)* | **5 fps**, 300 frames = 60 s, audio 60 s | | Plays 60 s at normal speed → the TV honours the fps field. Stops at 30 s / runs fast → it ignores it |
 | J *(planned)* | The same clip at 5 fps | *(pending)* | Does the TV honour the fps field in the header? |
 | H | G tail with the 1,568 audio bytes in `0x1C000–0x1C5FF` and `0x1C700–0x1C71F` scrambled with the plain 4 KB keystream instead | *(pending)* | If clean: this tape uses the "plain" variant in the audio window |
@@ -481,8 +485,8 @@ Clip: a 30 s music video (300 frames). All tests on the same physical tape.
   MP3 in sync, marks frames that fail the strict JPEG check, can export to MP4.
 - **Encoder:** loads any video format (via ffmpeg), has a draggable in/out trimmer and crop/fit/stretch
   options, fits quality to the tape, and builds the image with the safe layout in section 8.
-  - **Long mode:** capped at **400 frames** (proven on the TV; the true limit is 400–505): **40 s at 10 fps**,
-    80 s at 5 fps. The audio could go to ~116 s, but frames are the real limit. Quality can drop to 10 for
+  - **Long mode:** capped at **506 frames** (the most proven on the TV; the true limit is 507–600): **~50 s at
+    10 fps**, ~101 s at 5 fps. The audio could go to ~116 s, but frames are the real limit. Quality can drop to 10 for
     long clips. The trimmer shows the expected quality and the limit for the chosen frame rate.
   - **Frame rate:** 10 fps (factory) or **5 fps**, which halves the video size. 5 fps only works if the
     TV reads the fps field from the `RES.BIN` header (not confirmed yet).
@@ -592,7 +596,7 @@ These ate a lot of time, so they're listed here to save the next person:
 - [ ] Optional shortcut: dump the TV firmware through the DM/DP pads with jl-uboot-tool.
 - [ ] Clips shorter than ~15 s avoid the audio window completely; consider offering that as an option.
 - [x] Long clips past 35 s play (test K, 40 s).
-- [ ] Pin down the frame limit (tests N/O) and whether 5 fps works (test P).
+- [ ] Pin down the frame limit (tests Q–T; 506 proven, 600 fails) and whether 5 fps works (test P).
 - [ ] Long mode, old note: confirm the TV honours 5 fps. Long clips cross more
       audio windows (about every 21.8 s of audio: ~15, 37, 59, 81 s), so expect a glitch at each until the
       window issue is solved.
