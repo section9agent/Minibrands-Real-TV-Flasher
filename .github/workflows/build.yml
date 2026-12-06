@@ -1,0 +1,109 @@
+name: Build Windows and Linux apps
+
+on:
+  workflow_dispatch:          # "Run workflow" button on the Actions tab
+  push:
+    tags: ["v*"]              # pushing a tag like v1.0 also drafts a release with both downloads
+
+permissions:
+  contents: write             # needed to create the draft release
+
+# Where the app lives in the repository. "." = the repo root (requirements.txt, minibrands.spec and data/ at
+# the top). If you keep it in a subfolder, e.g. "app", change BOTH lines below to that folder name.
+# (This workflow file itself must stay at .github/workflows/ in the repository root.)
+defaults:
+  run:
+    working-directory: .
+env:
+  APP_DIR: .
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            name: windows-x64
+          - os: ubuntu-22.04    # older base = works on more Linux systems (SteamOS included)
+            name: linux-x64
+    runs-on: ${{ matrix.os }}
+    name: ${{ matrix.name }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: ${{ env.APP_DIR }}/requirements.txt
+
+      - name: Install dependencies (Windows)
+        if: runner.os == 'Windows'
+        run: python -m pip install -r requirements.txt pyinstaller
+
+      - name: Install dependencies (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxcb-cursor0 libxkbcommon-x11-0 libegl1 libgl1
+          python -m pip install -r requirements.txt "pywebview[qt]" pyinstaller
+
+      - name: Check the keystore is in the repo
+        shell: bash
+        run: |
+          if [ ! -f data/keystore.npz ]; then
+            echo "::error::data/keystore.npz is missing. The app can't decode or encode tapes without it."
+            exit 1
+          fi
+
+      - name: Build
+        run: python -m PyInstaller --noconfirm --clean minibrands.spec
+
+      - name: Package (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: Compress-Archive -Path "dist/Minibrands Real TV Flasher" -DestinationPath "${{ github.workspace }}/Minibrands-Real-TV-Flasher-${{ matrix.name }}.zip"
+
+      - name: Package (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          chmod +x "dist/Minibrands Real TV Flasher/Minibrands Real TV Flasher"
+          tar -C dist -czf "${{ github.workspace }}/Minibrands-Real-TV-Flasher-${{ matrix.name }}.tar.gz" "Minibrands Real TV Flasher"
+
+      - name: Smoke test (Linux, headless)
+        if: runner.os == 'Linux'
+        run: |
+          cd "dist/Minibrands Real TV Flasher"
+          TAPEDECK_HOME=/tmp/rtvhome TAPEDECK_PORT=8765 ./"Minibrands Real TV Flasher" --browser --no-browser &
+          sleep 6
+          curl -sf http://127.0.0.1:8765/api/info
+          kill %1
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Minibrands-Real-TV-Flasher-${{ matrix.name }}
+          path: ${{ github.workspace }}/Minibrands-Real-TV-Flasher-${{ matrix.name }}.*
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            ${{ env.APP_DIR }}/RELEASE_NOTES_v1.0.md
+          path: src
+      - uses: softprops/action-gh-release@v2
+        with:
+          draft: true
+          name: Minibrands Real TV Flasher ${{ github.ref_name }}
+          body_path: src/${{ env.APP_DIR }}/RELEASE_NOTES_v1.0.md
+          files: |
+            Minibrands-Real-TV-Flasher-windows-x64.zip
+            Minibrands-Real-TV-Flasher-linux-x64.tar.gz

@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Minibrands Real TV Flasher</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=VT323&family=Orbitron:wght@600;800&family=Inter:wght@400;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<div class="sky"></div><div class="sun"></div><div class="grid"></div>
+
+<header>
+  <div class="logo">MINIBRANDS REAL TV <span>FLASHER</span> <small class="ver">v1.0</small></div>
+  <nav>
+    <button class="tab active" data-tab="player">▶ Player</button>
+    <button class="tab" data-tab="encoder">◉ Encoder</button>
+    <button class="tab" data-tab="flasher">⚡ Flasher</button>
+  </nav>
+  <div id="status" class="status"></div>
+</header>
+
+<main>
+<!-- =============================== PLAYER =============================== -->
+<section id="player" class="panel active">
+  <div class="cols">
+    <div class="tv-wrap">
+      <div class="tv">
+        <canvas id="screen" width="160" height="128"></canvas>
+        <div class="scan"></div>
+        <div id="tv-empty" class="tv-empty">NO TAPE</div>
+      </div>
+      <div class="transport">
+        <button id="p-play" class="btn round" disabled>▶</button>
+        <input id="p-seek" type="range" min="0" max="1000" value="0" disabled>
+        <span id="p-time" class="mono">0:00.0 / 0:00.0</span>
+      </div>
+      <div id="p-strip" class="strip" title="Frame map: blue = clean, pink = damaged"></div>
+    </div>
+    <div class="side">
+      <div class="card">
+        <h3>Open a tape dump</h3>
+        <div class="row">
+          <button id="p-browse" class="btn">Browse…</button>
+          <input id="p-path" class="path" placeholder="or paste a path to a .bin file">
+          <button id="p-open" class="btn ghost">Open</button>
+        </div>
+        <div id="p-recent" class="recent"></div>
+      </div>
+      <div class="card" id="p-info-card" hidden>
+        <h3 id="p-title">—</h3>
+        <dl id="p-info"></dl>
+        <label class="check"><input type="checkbox" id="p-hold" checked> Hide damaged frames (show the last good one)</label>
+        <label class="check"><input type="checkbox" id="p-smooth"> Smooth scaling</label>
+        <div class="row"><button id="p-export" class="btn ghost">Export MP4…</button></div>
+      </div>
+      <div id="p-job" class="job" hidden></div>
+    </div>
+  </div>
+</section>
+
+<!-- =============================== ENCODER =============================== -->
+<section id="encoder" class="panel">
+  <div class="steps">
+    <div class="card step">
+      <h3><b>1</b> Pick a video</h3>
+      <div class="row">
+        <button id="e-browse" class="btn">Browse…</button>
+        <input id="e-path" class="path" placeholder="or paste a path (any format ffmpeg can read)">
+        <button id="e-load" class="btn ghost">Load</button>
+      </div>
+      <div id="e-job" class="job" hidden></div>
+    </div>
+
+    <div class="card step" id="e-trim" hidden>
+      <h3><b>2</b> Trim it to fit the tape</h3>
+      <div class="cols">
+        <div class="vid-wrap">
+          <video id="e-video" preload="auto" playsinline></video>
+          <div id="e-frame" class="frame-guide"></div>
+        </div>
+        <div class="side">
+          <dl class="kv">
+            <dt>Source</dt><dd id="e-src">—</dd>
+            <dt>Length</dt><dd id="e-len">—</dd>
+            <dt>Clip</dt><dd id="e-clip" class="big">—</dd>
+            <dt>Tape fits</dt><dd id="e-cap">measuring…</dd>
+          </dl>
+          <div class="seg">
+            <span>Picture</span>
+            <label><input type="radio" name="fit" value="crop" checked> Fill (crop)</label>
+            <label><input type="radio" name="fit" value="fit"> Fit (bars)</label>
+            <label><input type="radio" name="fit" value="stretch"> Stretch</label>
+          </div>
+          <div class="seg">
+            <span>Frame rate</span>
+            <label><input type="radio" name="fps" value="10" checked> 10 fps (factory)</label>
+            <label title="Halves the video size so longer clips keep a clear picture. Only works if the TV reads the frame rate from the tape (not confirmed yet).">
+              <input type="radio" name="fps" value="5"> 5 fps (longer clips, experimental)</label>
+          </div>
+          <label class="check"><input type="checkbox" id="e-norm" checked> Even out the volume</label>
+          <div class="row tight">
+            <label class="lbl">Name <input id="e-name" class="small"></label>
+            <label class="lbl" title="Factory tapes use 0-32. 21 is the longest factory tape, so the TV should allow the full length.">Tape no. <input id="e-title" class="tiny" type="number" min="0" max="32" value="21"></label>
+          </div>
+        </div>
+      </div>
+      <div class="timeline" id="e-tl">
+        <div class="tl-sel" id="e-sel"></div>
+        <div class="tl-head" id="e-head"></div>
+        <div class="tl-handle" id="e-hin" title="drag to set the start"></div>
+        <div class="tl-handle out" id="e-hout" title="drag to set the end"></div>
+      </div>
+      <div class="row">
+        <button id="e-play" class="btn round">▶</button>
+        <button id="e-setin" class="btn ghost">[ Set start here</button>
+        <button id="e-setout" class="btn ghost">Set end here ]</button>
+        <button id="e-loop" class="btn ghost">⟲ Preview clip</button>
+        <button id="e-maxlen" class="btn ghost">Use max length</button>
+        <span id="e-now" class="mono dim"></span>
+      </div>
+    </div>
+
+    <div class="card step" id="e-go" hidden>
+      <h3><b>3</b> Encode</h3>
+      <div class="row">
+        <button id="e-encode" class="btn hot">Encode tape image</button>
+        <span class="dim">Picks the best picture quality that still fits.</span>
+      </div>
+      <div id="e-job2" class="job" hidden></div>
+      <div id="e-result" class="result" hidden></div>
+    </div>
+  </div>
+</section>
+
+<!-- =============================== FLASHER =============================== -->
+<section id="flasher" class="panel">
+  <div class="cols">
+    <div class="side wide">
+      <div class="card">
+        <h3>1 · Choose what to write</h3>
+        <div class="row">
+          <select id="f-file" class="path"></select>
+          <button id="f-browse" class="btn ghost">Browse…</button>
+        </div>
+        <p class="dim" id="f-fileinfo"></p>
+      </div>
+      <div class="card">
+        <h3>2 · Connect the tape</h3>
+        <div class="row">
+          <select id="f-port" class="small"></select>
+          <button id="f-detect" class="btn ghost">Detect tape</button>
+          <span id="f-chip" class="chip">not checked</span>
+        </div>
+        <p class="dim">Plug the tape into the breakout that matches its version, the right way up.</p>
+      </div>
+      <div class="card">
+        <h3>3 · Flash</h3>
+        <div class="row">
+          <button id="f-flash" class="btn hot">⚡ Flash tape</button>
+          <button id="f-backup" class="btn ghost">Back up this tape instead</button>
+        </div>
+        <label class="check"><input type="checkbox" id="f-dobackup" checked> Back up the tape before writing <span class="dim">(adds about a minute)</span></label>
+        <p class="dim">Every sector is verified after writing. Untick the backup for tapes you've already saved or don't care about.</p>
+        <div id="f-job" class="job" hidden></div>
+        <div id="f-result" class="result" hidden></div>
+      </div>
+    </div>
+    <div class="side">
+      <div class="card tips">
+        <h3>If it fails</h3>
+        <ol>
+          <li>Make sure the tape is pushed all the way in and the right way up.</li>
+          <li><b>Move it to the other breakout board.</b> There are two tape versions with different wiring.</li>
+          <li>Unplug the RP2040, plug it back in, and close Thonny if it's open.</li>
+        </ol>
+        <p class="dim">With backup on, your original tape is saved in the backups folder before writing, so you can always put it back.</p>
+      </div>
+    </div>
+  </div>
+</section>
+</main>
+
+<div id="modal" class="modal" hidden>
+  <div class="modal-box">
+    <h3 id="m-title"></h3>
+    <p id="m-text"></p>
+    <div class="row end"><button id="m-no" class="btn ghost">Cancel</button><button id="m-yes" class="btn hot">Yes</button></div>
+  </div>
+</div>
+<script src="/static/app.js"></script>
+</body>
+</html>
