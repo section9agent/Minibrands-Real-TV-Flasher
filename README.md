@@ -453,7 +453,10 @@ miniverse-tape-tools/
 ## Wireing with the Pi Zero i used and the brake out boards i used
 
 The tapes have two types of chips and each have different wireing
-![Alt text](images/Version 1.jpg) 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/Version 1.jpg">
+  <img alt="Version 1" src="images/Version 1.jpg">
+</picture>
 Version 1
 
 ![Alt text](images/Version 2.jpg)
