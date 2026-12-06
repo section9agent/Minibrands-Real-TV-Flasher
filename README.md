@@ -450,6 +450,35 @@ miniverse-tape-tools/
 **Do not commit tape dumps** (see below). Keep them local or share them privately.
 
 ---
+## Wireing with the Pi Zero i used and the brake out boards i used
+
+The tapes have two types of chips and each have different wireing
+![Alt text](images/Version 1.jpg) 
+Version 1
+
+![Alt text](images/Version 2.jpg)
+Version 2
+
+Version 1 Brake out board
+![Alt text](images/brake out board v1.jpg)
+
+tape orientation for version 1 brake out board
+![Alt text](images/wireing for version 1.jpg)
+
+Version 2 Brake out board
+![Alt text](images/brake out board v2.jpg)
+
+tape orientation for version 2 brake out board
+![Alt text](images/wireing for version 2.jpg)
+
+Wireing on the Pi Zero
+![Alt text](images/pi zero.jpg)
+
+WAVESHARE_RP2040_ZERO-20260824-v1.29.0.uf2 is the firmware used on the Pi Zero
+
+**Amazon links:**
+Pi Zero - <https://a.co/d/00jnzTXN>
+Brake out boards - <https://a.co/d/0dZuDpC0>
 
 ## 12. Legal note
 
