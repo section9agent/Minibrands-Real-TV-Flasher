@@ -1,4 +1,4 @@
-# Miniverse / Mini Brands "Real TV" VHS Tape Research
+# Miniverse "Real TV" VHS Tape Research
 
 Reverse engineering of the mini VHS tapes used by MGA's **Mini Brands / Miniverse "Real TV"** toy:
 how to read and write **sealed** tapes with no soldering, what is stored on them, and how far the
