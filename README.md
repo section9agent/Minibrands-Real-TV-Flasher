@@ -454,8 +454,8 @@ miniverse-tape-tools/
 
 The tapes have two types of chips and each have different wireing
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="images/Version 1.jpg">
-  <img alt="Version 1" src="images/Version 1.jpg">
+  <source media="(prefers-color-scheme: dark)" srcset="Images/Version 1.jpg">
+  <img alt="Version 1" src="Images/Version 1.jpg">
 </picture>
 Version 1
 
