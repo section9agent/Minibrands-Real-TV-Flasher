@@ -1,56 +1,670 @@
-# Minibrands Real TV Flasher 1.0
+# Miniverse "Real TV" VHS Tape Research
 
-Player, encoder and flasher for Miniverse / Mini Brands "Real TV" tapes. Put your own video on a sealed
-tape, with no soldering.
+Reverse engineering of the mini VHS tapes used by MGA's **Mini Brands / Miniverse "Real TV"** toy:
+how to read and write **sealed** tapes with no soldering, what is stored on them, how the media
+scrambling works, and how to put **your own video** on a tape.
 
-## Get it
-- **Windows:** download `Minibrands-Real-TV-Flasher-windows-x64.zip` from Releases, unzip it, and run
-  `Minibrands Real TV Flasher.exe` inside. Keep the whole folder together.
-- **Linux / SteamOS:** download `Minibrands-Real-TV-Flasher-linux-x64.tar.gz`, then:
+> **Status (6 Dec 2026):** Reading, backing up, cloning and rewriting sealed tapes all **work**.
+> The storage format is fully known. **A custom 30-second music video now plays all the way through on
+> a real TV** (test G, see [section 9](#9-hardware-test-log)), with one short audio glitch at about 15 s
+> that is still being worked on. The scrambling is about 98% solved; the remaining 2% sits in places
+> where it **differs from tape to tape**, and the encoder now lays files out so the video never
+> depends on those places.
+
+---
+
+## Contents
+
+1. [Quick summary](#1-quick-summary)
+2. [Tape hardware](#2-tape-hardware)
+3. [Reading tapes without soldering](#3-reading-tapes-without-soldering)
+4. [The low-level tool (`tape_tool.py` + `tapefw.py`)](#4-the-low-level-tool)
+5. [What is stored on a tape](#5-what-is-stored-on-a-tape)
+6. [The scrambling (cipher) findings](#6-the-scrambling-cipher-findings)
+7. [How the TV reads a tape (learned from test flashes)](#7-how-the-tv-reads-a-tape)
+8. [Writing a custom tape: the safe layout](#8-writing-a-custom-tape-the-safe-layout)
+9. [Hardware test log](#9-hardware-test-log)
+10. [The app: Minibrands Real TV Flasher](#10-the-app-minibrands-real-tv-flasher)
+11. [The TV main board](#11-the-tv-main-board)
+12. [Dumps collected so far](#12-dumps-collected-so-far)
+13. [Dead ends: things that are NOT true](#13-dead-ends-things-that-are-not-true)
+14. [Open questions / next steps](#14-open-questions--next-steps)
+15. [Suggested repository layout](#15-suggested-repository-layout)
+16. [Wiring with the RP2040-Zero and breakout boards](#16-wiring-with-the-rp2040-zero-and-breakout-boards)
+17. [Legal note](#17-legal-note)
+
+---
+
+## 1. Quick summary
+
+| Topic | Finding |
+|---|---|
+| Storage chip | 2 MB SPI NOR flash: **Macronix MX25L1606E** (rev A, JEDEC ID `C2 20 15`) or **KH25V1606F** (rev B) |
+| Bus | **2-wire (half-duplex) SPI**: the chip's DI and DO are joined by a 100 Ω resistor (R21), so one data line carries both directions |
+| Connector | The tape has a **6-pin power-only USB-C socket** that carries the flash signals, **not USB** |
+| Board revisions | **At least two**, with **different USB-C pinouts** (tapes 12–18 in the dump set are rev B) |
+| Reader/writer | Waveshare **RP2040-Zero** running stock MicroPython + USB-C breakout(s) + Dupont wires. **No soldering.** |
+| Filesystem | **FAT12**, unscrambled metadata. Files: `01/00.MP3` (audio) and `RES.BIN` (video) |
+| Audio | ID3v2.3 tag (32 bytes), then MPEG-1 Layer III, **48 kbps, 32 kHz, mono**, 216-byte frames |
+| Video | `RES.BIN` = "ANIM" container of **baseline JPEG frames, 128×160 stored (160×128 shown), 10 fps** |
+| Scrambling | **XOR with a keystream.** About 98% of it depends only on the flash address and is the same on every tape. In two kinds of area it **varies from tape to tape** (section 6.6). File data only; FAT area is plain. |
+| Cloning | A byte-exact 2 MB image copied to a tape plays |
+| Custom video | **Works** with the layout in section 8 (frames kept away from the tape-specific areas) |
+
+---
+
+## 2. Tape hardware
+
+### 2.1 Tape PCB, revision A (MX25L1606E)
+
+- **U3**: Macronix **MX25L1606E**, 16 Mbit (2 MB) SPI NOR flash, SOIC-8, 2.7–3.6 V. JEDEC ID **`C2 20 15`**.
+- **5 test pads** along one edge: `−`, `+`, `DO`, `CS`, `CLK`. **There is no DI pad.**
+- **R21 "101" (100 Ω)** connects the flash's **DI (pin 5)** to the **DO** line.
+- **USB-C socket**: a 6-pin, power-only type (6 solder legs). It is used as a cheap 5-wire connector for
+  the flash. **It is not USB.**
+
+### 2.2 Tape PCB, revision B (KH25V1606F)
+
+- **U3**: **KH25V1606F** (Macronix-family, 2 MB). Expected JEDEC ID **`C2 23 15`** (*to confirm with `tape_tool.py id`*).
+- Extra resistor **R22 "103" (10 kΩ)** next to the chip.
+- **Different USB-C pinout from rev A.** Rev B tapes do **not** read on a breakout wired for rev A.
+- Same 5 pads (`−`, `+`, `DO`, `CS`, `CLK`) and the same R21 "101" DI↔DO bridge.
+- **The scrambling is identical on both revisions.** Rev A and rev B dumps decode with the same keystream.
+
+### 2.3 Why there is no DI pin: "2-wire SPI"
+
+An SPI flash cannot answer a read until it receives a command, so the TV *must* send data to the chip.
+Only 5 lines exist (`−`, `+`, `DO`, `CS`, `CLK`), so commands go out on the same line the data comes
+back on:
+
+```
+            TV / reader data line
+                    │
+   flash DO (pin 2) ┼───────────────┐
+                    │               │
+                   R21 100 Ω        │
+                    │               │
+   flash DI (pin 5) ┘               (one shared "DATA" line on the connector)
+```
+
+- The host drives the line for the command and address bytes. The chip reads them through R21.
+- The host then **releases** the line, and the chip drives its reply on DO.
+- R21 protects the chip and host if both drive the line for a moment.
+
+This is the "2-wire" SPI flash mode used by JieLi chips. **Standard SPI programmers** (CH341A, flashrom,
+pico-serprog) **can't read a sealed tape**, because they expect separate DI and DO lines. That is why
+`tapefw.py` exists.
+
+### 2.4 USB-C contact mapping
+
+A 6-pin USB-C socket has 6 legs, and each leg reaches these contacts:
+
+| Leg | Contacts | Usual breakout label |
+|---|---|---|
+| 1 | A1 + B12 | GND |
+| 2 | A4 + B9 | VCC |
+| 3 | A5 | A5 (CC1) |
+| 4 | B5 | B5 (CC2) |
+| 5 | A9 + B4 | VCC |
+| 6 | A12 + B1 | GND |
+
+So the 5 flash signals sit on pins a breakout calls **GND, VCC, A5 and B5**, not on D+/D-/SBU.
+
+**Rev A (measured, diode test, red probe on `−`):**
+
+| Breakout header pin | Reading | Meaning |
+|---|---|---|
+| GND (A1) | short | tape `−` |
+| VCC (A4) | open in diode test | tape `+` (power) |
+| A5 | 552 mV | flash signal |
+| VCC (A9) | 429 mV | flash signal |
+| GND (A12) | short | tape `−` |
+| B5 | 426 mV | flash signal |
+
+Which of A5 / A9 / B5 is DATA, CS and CLK doesn't matter: the scan finds it automatically.
+
+**Rev B:** *fill in from your own continuity mapping (pad → header pin).*
+
+| Tape pad | Rev A header pin | Rev B header pin |
+|---|---|---|
+| − | GND (A1/A12) | |
+| + | VCC (A4) | |
+| DO / DATA | one of A5, A9, B5 | |
+| CS | one of A5, A9, B5 | |
+| CLK | one of A5, A9, B5 | |
+
+### 2.5 Orientation matters
+
+USB-C looks reversible, but this socket is **not wired symmetrically**. Flipping the tape moves every
+signal to a different header pin (A1↔A12, A4↔A9, A5↔B5). An upside-down tape:
+- reads nothing (`ffffff`, or junk like `7fffff`), and
+- puts 3.3 V onto a signal pin. Mark the "up" side of tapes and breakouts.
+
+---
+
+## 3. Reading tapes without soldering
+
+### 3.1 Parts
+
+- **Waveshare RP2040-Zero** (any RP2040 board works) with stock **MicroPython** (tested with v1.29.0).
+- **USB-C breakout board(s)** with a **male** plug (the tape has the socket) and **every pin brought out
+  separately**. Check with a meter that the board does **not** join its GND pins together or its VCC
+  pins together.
+- Dupont jumper wires, and optionally a breadboard.
+
+### 3.2 Two-breakout setup (handles both revisions)
+
+Use **one breakout per board revision**, both wired to the same RP2040:
+
+- Breakout A is wired for rev A, breakout B for rev B.
+- The RP2040's **3V3**, **GND**, **GP0, GP1, GP2, GP3** each go to the right pin on **both**
+  breakouts (two jumpers per row on a breadboard).
+- Plug the tape into whichever breakout matches its revision. The idle breakout's contacts touch
+  nothing, so it is harmless.
+- **Never use 5 V.** Power is the RP2040's 3V3 pin only.
+- If a tape won't answer or a write fails on one breakout, **try the other one**. The app says so in
+  every error message.
+
+### 3.3 Tested rev A mapping
+
+| RP2040 | Signal |
+|---|---|
+| 3V3 | tape `+` |
+| GND | tape `−` |
+| GP0 | DATA (DO/DI shared) |
+| GP1 | CS |
+| GP2 | CLK |
+| GP3 | unused (spare for scanning) |
+
+### 3.4 Meter checks (nothing powered, jumpers removed)
+
+- **Diode mode, red probe on `−`:** a contact that reaches the chip reads about **0.4–0.7 V**, an
+  unconnected one reads **`1`** (open).
+- Readings around **1.6 V** mean a contact that is only partly touching (about 1 kΩ in the path).
+
+### 3.5 Read reliability
+
+Two separate dumps of the same tape (`Saved_by_the_bell_1.bin` and `backup_20261205_144620.bin`) are
+**byte-identical**. Reads through the breakout are reliable, so differences between tapes are real data,
+not read errors.
+
+---
+
+## 4. The low-level tool
+
+Files: `tape_tool.py` (runs on the PC, needs `pip install pyserial`) and `tapefw.py` (runs on the RP2040).
+Nothing is installed on the RP2040: the PC side uploads `tapefw.py` into RAM through the MicroPython
+raw REPL every time it connects. The desktop app (section 10) uses the same firmware.
+
+### 4.1 Commands
+
+```
+python tape_tool.py ping                 check the RP2040 answers
+python tape_tool.py scan 0 1 2 3         try every CS/CLK/DATA combination, save the working one
+python tape_tool.py scan --raw 0 1 2 3   show every reply, even junk (diagnostics, saves nothing)
+python tape_tool.py id                   chip ID + status register
+python tape_tool.py watch                live ID display while seating a tape
+python tape_tool.py selftest             compare fast (viper) and slow (pure Python) reads
+python tape_tool.py read  tape.bin       read 2 MB twice, compare, save
+python tape_tool.py verify tape.bin      compare tape to a file
+python tape_tool.py write tape.bin       back up, confirm, erase/program changed sectors, verify
+Options: --port COMx   --slow   --delay N
+```
+
+- `read` and `write` **re-scan automatically** if a tape answers on different pins than the saved map.
+- `write` always saves `backup_YYYYMMDD_HHMMSS.bin` first, writes only the sectors that changed, and
+  verifies every sector afterwards. (The app can skip the backup, see section 10.)
+- Real-hardware speed: about **68 KB/s** reading (2 MB in about 30 s).
+
+### 4.2 How `tapefw.py` works
+
+- Bit-bangs SPI mode 0 through direct RP2040 **SIO register** access in a `@micropython.viper` function
+  (`GPIO_IN` +0x04, `OUT_SET` +0x14, `OUT_CLR` +0x18, `OE_SET` +0x24, `OE_CLR` +0x28 from base `0xD0000000`).
+- **Half-duplex turnaround:** the data pin's output is switched off right after the last command bit's
+  rising clock edge, before the chip starts driving. That way host and chip never fight over the line.
+- A pure-Python fallback path (`--slow`) is kept for debugging.
+- Flash commands used: `9F` (ID), `05` (status), `06` (write enable), `01` (write status, used to clear
+  protection bits), `03` (read), `20` (4 KB sector erase), `60` (chip erase), `02` (page program).
+- Binary line protocol over USB CDC (`micropython.kbd_intr(-1)`, so `0x03` bytes in data don't break it):
+  `PING`, `MODE`, `SCAN`/`SCANRAW`, `PINS`, `ID`, `SR`, `UNPROTECT`, `READ addr len` (raw bytes + `OK <sum32>`),
+  `ERASE4K`, `ERASECHIP`, `WRITE addr len` (+ raw bytes), `QUIT`.
+- Junk-ID filter: a hit only counts if the maker byte is a known JEDEC maker and the capacity byte is
+  `0x13`–`0x19`.
+
+---
+
+## 5. What is stored on a tape
+
+### 5.1 Flash layout (2 MB, FAT12)
+
+| Field | Value |
+|---|---|
+| Boot sector | `EB FE 90`, OEM `MSDOS5.0`, no boot code, `55 AA` |
+| Bytes/sector | 512 |
+| Sectors/cluster | 1 |
+| Reserved sectors | 1 |
+| FATs | 1 × 12 sectors |
+| Root entries | 512 (32 sectors) |
+| Media byte | `F8` |
+| First data sector | 45 (`0x5A00` = cluster 2) |
+| Total sectors | **45 + clusters used** (3,852–4,044 on factory tapes; 4,044 is the most seen) |
+| Volume serial | 4 random-looking bytes at `0x27`, different on every tape |
+| Unused space | file slack is `0x00`; everything after the volume is raw `0xFF` (erased flash) |
+| Trailer | 32 constant bytes at `0x1FFF00` on every tape: `045a0b990bc1e89f27f9974db8e61139a61b1c79a27615407c0666868c79afb1` |
+
+The **boot sector, FAT and directory entries are not scrambled.** Only file contents are.
+
+| Path | Location on factory tapes | Notes |
+|---|---|---|
+| `01/` (directory) | cluster 2 = `0x5A00` | its `..` entry points to cluster 2 (factory quirk, harmless) |
+| `01/00.MP3` | **always `0x5C00`** (cluster 3) | 142–210 KB on the tapes seen |
+| `RES.BIN` | right after the MP3 on factory tapes | 1.78–1.89 MB. **The TV finds it through its directory entry**, so it can live elsewhere (section 7) |
+
+### 5.2 `00.MP3`
+
+- File offset 0: **ID3v2.3 tag**, `49 44 33 03 00 00 00 00 00 16` (32 bytes in total).
+- Then **MP3 frames**, header **`FF FB 38 C0`** = MPEG-1 Layer III, 48 kbps, 32 kHz, mono, no CRC,
+  no padding, **216 bytes per frame** (36 ms each). Uses the bit reservoir. **No Xing/Info header.**
+- The audio is always slightly **longer than the video**: 0.06–0.15 s on factory tapes.
+- Every tape starts with a few seconds of identical silent frames (that's how the keystream was first recovered).
+
+### 5.3 `RES.BIN` (fully understood)
+
+Little-endian throughout.
+
+| Offset | Size | Value |
+|---|---|---|
+| `0x00` | 4 | `"ANIM"` |
+| `0x04` | 7 × u32 | `2`, **frame count n**, **payload length**, `1`, `4`, **title number**, `6` |
+| `0x24` | 8 | tag, ASCII `T1-nnn` padded with zeros (n = title number, factory titles 0–32) |
+| `0x2C` | 3 × u32 | `0`, **n**, **fps = 10** |
+| `0x38` | 8 × n | frame table: (offset from payload start, size) per frame |
+| after table | | payload: the JPEG frames, back to back |
+
+Frames:
+
+- **Baseline JPEG**, **4:4:4** (no chroma subsampling), **quality 90**, **optimized Huffman tables**,
+  stored **128×160**. The TV shows them rotated as **160×128 landscape**.
+- Segment order: `SOI`, `APP0` (JFIF, 16 bytes), `DQT` ×2, `SOF0`, `DHT` ×4 (DC0, AC0, DC1, AC1), `SOS`.
+- Pillow (`quality=90, subsampling=0, optimize=True`) reproduces the factory header structure exactly.
+  Rebuilding a factory tape from its own decoded content gives a **byte-identical image** apart from
+  the 4-byte volume serial.
+- Largest factory frame: **11,666 bytes**. Longest factory title: **34.9 s** (349 frames, T1-021).
+- In the 4,628 factory frames that decode cleanly, the longest Huffman code is 14 bits.
+
+---
+
+## 6. The scrambling (cipher) findings
+
+### 6.1 What it is
+
+```
+stored_byte = plain_byte XOR KS(flash_address [, something tape-specific in a few places])
+```
+
+- **XOR only**, so the same operation decrypts and encrypts.
+- Over **~98% of the chip, KS depends only on the flash address** and is the same on every tape and
+  both board revisions.
+- In **two kinds of area KS differs between tapes** (section 6.6). This was the last big blocker for
+  custom video.
+- It is **not** the JieLi "ENC" cipher from `jl-misctools` (CRC16 LFSR, poly `0x1021`, 32-byte blocks).
+  Re-tested in Dec 2026 against the full keystore: no 16-bit LFSR seed (8 bit-order/shift variants) and
+  no byte-wise CRC16 table generator (CCITT, reflected CCITT, CRC16, CRC16/ARC) reproduces it.
+  Berlekamp–Massey gives a linear complexity of only **~17 for bit 0** of the key bytes, but **~32
+  (random-like) for bits 1–7**. So the generator is structured, but not a plain LFSR.
+
+### 6.2 Base keystream (exact)
+
+`ks_base_4k.bin` (4096 bytes) is the exact keystream for these addresses:
+
+```
+KS(a) = base[a & 0xFFF]     for a in 0x05C00–0x0FFFF   (verified on all 19 tapes)
+                            and most of 0x18000–0x1FFFF (except 0x1C000–0x1C5FF, see 6.6)
+```
+
+How it was recovered:
+1. All 19 tapes contain identical silent MP3 frames at the start of `00.MP3`.
+2. The keystream turned out to repeat exactly every 4 KB in that region, and the frames repeat every
+   216 bytes. XORing data 4 KB apart cancels the keystream and leaves `P[x] ^ P[x−8]`, which can be
+   solved for the silent-frame plaintext.
+3. The ID3 header and the `FF FB 38 C0` frame headers confirmed the result: 0 errors on every tape.
+
+First bytes of the table:
+```
+000: ba 5e fa 9e 42 e5 82 26 8b 6d cb ad 13 f5 53 35
+010: f9 1f bd db 81 e6 45 63 ca 6e 0a ae 52 f6 92 36
+```
+
+### 6.3 Structure inside the 4 KB table
+
+- **Bits 0–2** of `KS(a)` depend only on `a & 0x7F` (the position in a 128-byte line).
+- Boolean (ANF) analysis: **keystream bit *k* depends only on address bits 0…k+4**, and address bit
+  *k*+4 appears on its own: the signature of carry-chain (adder) arithmetic on the address.
+- **Across the 8 sectors (512 B each) of a 4 KB block**, only the top 3 bits change:
   ```
-  tar -xzf Minibrands-Real-TV-Flasher-linux-x64.tar.gz
-  "./Minibrands Real TV Flasher/Minibrands Real TV Flasher"
+  KS(j + 512·s) = ( V[j] + 0x20 · k[j] · s ) XOR X[j]     (mod 256)
+  j = 0..511, s = sector 0..7, k[j] ∈ {1, 3}
   ```
-  To use the flasher, your user needs access to the serial port (one time, then log out and back in):
-  SteamOS / Arch: `sudo usermod -aG uucp $USER` · Ubuntu / Debian / Mint: `sudo usermod -aG dialout $USER`.
-  On a Steam Deck, set a password first with `passwd` if you haven't.
-- **From source:** Python 3.10+, `pip install -r requirements.txt`, then `python app.py`
-  (Windows: double-click `Start Minibrands Real TV Flasher.bat`). `python app.py --browser` opens it in your
-  web browser instead of its own window.
+- Plain closed forms tested and ruled out: `(a·K + C) >> n`, `table[low bits] + K·(a >> n)`,
+  `X[j] XOR (y + n·D)`, address XOR/add shifts of the table.
 
-Your files are kept in a **`Minibrands Real TV Flasher`** folder in your home folder: `encoded/`, `dumps/`, `backups/`.
+### 6.4 The keystream across 32 KB chunks
 
-## Sections
-- **Player:** open a tape dump or encoded image (`.bin`) and play it like a video, with audio. The strip under
-  the screen shows clean frames in blue and damaged ones in pink; "Hide damaged frames" holds the last good
-  frame instead. Export MP4 saves a normal video file.
-- **Encoder:** pick any video (anything ffmpeg reads). Drag the handles (or use *Set start/end here*) to choose
-  the clip, choose Fill / Fit / Stretch and the frame rate, and press **Encode**. It picks the best picture
-  quality that fits and lays the files out so they avoid the parts of the chip where the scrambling differs
-  from tape to tape.
-  - Up to about 30 s looks like a factory tape (quality ~80).
-  - **Long clips (experimental):** up to 110 s. Quality drops as the clip gets longer; **5 fps** halves the
-    video size. Both are untested on the TV so far.
-- **Flasher:** choose an image and press **Flash tape**. It finds the tape automatically on either breakout
-  (scans GP0–GP3), optionally backs the tape up first (untick to skip), writes, and verifies every sector.
-  If it can't find the tape or the write fails, it tells you to move the tape to the **other breakout**.
+- Within a 32 KB chunk the keystream repeats every 4 KB (88% of byte pairs 4 KB apart are equal across
+  the whole chip).
+- Each chunk is the base table shifted by a whole number of **"steps"**. One step changes each byte by
+  **±0x21 or ±0x1F**; differences between chunks are almost always **0x21, 0xE1 or 0x61**.
+- Chunks with the same step count use the same keystream.
 
-## Hardware
-Waveshare RP2040-Zero with stock MicroPython, two USB-C breakouts (one per tape version), 3V3 / GND / GP0–GP3
-wired to both. Close Thonny (or anything else using the board) before flashing.
+### 6.5 Full keystore (from 18 tapes of known plaintext)
 
-## Build it yourself
-- Windows: `Build Windows exe.bat`
-- Linux: `./build_linux.sh`
-- GitHub: `.github/workflows/build.yml` builds both on the Actions tab ("Run workflow"), and pushing a tag like
-  `v1.0` also creates a **draft release** with both downloads attached.
+The video frames gave enough known plaintext (JPEG headers are nearly identical in every frame, and a
+strict Huffman decoder rejects wrong keys) to build a keystore for the whole chip. It started from a
+collaborator's private keystore (RetroVisionMini, *not redistributed*) plus **154 corrections** from
+this dump set.
 
-All three use `minibrands.spec`.
+- With today's keys, **4,628 of 4,986 factory frames (93%) decode perfectly**.
+- Essentially every byte of the video area is covered by at least one perfectly decoding factory frame.
 
-## Good to know
-- If the status chip says **"ffmpeg has no MP3 encoder"**, install a full ffmpeg and restart; the app prefers
-  an ffmpeg on your PATH over the bundled one.
-- Re-encoding a factory tape's own audio and frames reproduces the factory image byte-for-byte (apart from the
-  random volume serial).
-- `data/keystore.npz` builds on a collaborator's private RetroVision Mini keystore. **Keep the repository
-  private** while it's included, and don't publish tape dumps or decoded media.
+### 6.6 Where the keystream differs from tape to tape (key finding, Dec 2026)
+
+**All 358 failing factory frames sit on bytes where other tapes' frames decode perfectly with the same
+keys.** So the keystream is not purely a function of address there; something tape-specific changes it.
+The failures cluster in exactly two kinds of area:
+
+| Area | Where | Evidence |
+|---|---|---|
+| **The window** | `0x1C000–0x1CFFF` in **every 128 KB** (`0x1C000`, `0x3C000`, `0x5C000`, … `0x1DC000`). = "odd 64 KB block, offset 0xC000" | Failure rate of factory frames peaks at **~60%** here (median elsewhere 4%). Strongest in `0x1C000–0x1C5FF` (keyed like the previous block on some tapes) and around `+0x700`. |
+| **"Class 6"** | `0xB0000–0xE0FFF` | **20–40%** of factory frames fail here, versus **0% in ~3,900 frames everywhere else** (outside the windows). Six bytes in every 1 KB unit (offsets `0x2D9–0x2DE`) have two possible keys. |
+
+Everywhere else, the keys are effectively proven.
+
+### 6.7 The audio area is clean (cross-tape check)
+
+In the audio area only the 4-byte MP3 frame headers are directly verified; the rest of the keys are
+PREDICTED/INFERRED. Every tape's audio frames sit at the same addresses, so a wrong key byte would make
+**all** tapes click at the same frame. All 19 soundtracks were decoded and compared frame by frame
+(high-band energy per frame, against each tape's own baseline): **no frame after the shared silent intro
+shows a noise burst on more than 2 of 19 tapes.** The audio keys are right for factory tapes everywhere,
+including the window at `0x1C000` (where factory tapes simply use their own variant).
+
+What decides which variant a tape gets is **unknown**. Ruled out:
+- a simple shift of the keystream (tested ±256 KB in 32-byte steps),
+- "high address bits latched at the start of a read burst" (frame-start or file-start based, any mask
+  from 4 KB to 128 KB: at most 11 of 358 frames fixed, likely chance).
+
+---
+
+## 7. How the TV reads a tape
+
+Learned by flashing test images to a real tape (section 9):
+
+| Behaviour | Evidence |
+|---|---|
+| **Each file is read as one solid run from its first cluster. The FAT chain is not followed.** | A layout that skipped blocks via the FAT chain broke within a few frames (test "v4"). |
+| **The start cluster in the directory entry *is* used.** | `RES.BIN` moved to `0xE1A00` (not right after the MP3) plays (test G). |
+| **Frames are read back to back by their sizes**, not by the offsets in the frame table. | Leaving gaps between frames (with correct offsets) stopped playback almost immediately (test B). |
+| **The title number doesn't matter** for playback length. | Titles 900, 21 and 5 all stopped at the same spot (test A). |
+| **Frames bigger than about 11.6 KB stop the TV.** | First flash with frames up to ~17 KB stopped right away; capping at the factory maximum fixed it. |
+| **Bytes after a JPEG's end marker are ignored.** | "Tail" filler (zeros, then a second `FFD9`) plays fine (tests C–G). |
+| **A JPEG comment (COM) segment after APP0 is skipped.** | "Seg" filler plays fine up to the tape-specific areas (tests D–G). |
+| **Video reads don't starve the audio at normal loads.** | Test G's busiest 3/5/10-frame stretches use at most ~60% of what factory tapes demand, and the 13 s area is ordinary. |
+| **Damaged picture data = a glitch; damaged frame header or end marker = playback stops.** | Glitches at 0.9–1.0 s kept playing; damage to frame 40's header (test A) or the end of a frame (test D) stopped it. |
+| **Frames must be stored rotated (128×160).** | A test with frames rotated twice (160×128) showed garbage. |
+
+---
+
+## 8. Writing a custom tape: the safe layout
+
+This is what the encoder does now, and what played through in test G:
+
+1. **Audio** `01/00.MP3` at `0x5C00`, as on factory tapes. ID3v2.3 (32 bytes), LAME 48 kbps / 32 kHz /
+   mono, no Xing header, frame byte 3 forced to `0xC0`, padded so it runs ~0.15 s past the video.
+2. **Video** `RES.BIN` starts at **`0xE1A00`**, past the "class 6" area (the first clean spot for its
+   frame table). Clusters in between are left free (FAT entry 0). Everything stays one contiguous run.
+3. **Frames back to back** (offsets = running sum of sizes, like the factory).
+4. **No byte that the JPEG decoder reads may sit on**:
+   - any window `0x1BF00–0x1D0FF` (every 128 KB, with a 256-byte margin), or
+   - any key byte that isn't confirmed.
+   Where a frame would cross one, the frame before it is sized to end just short, then gets
+   **tail filler**: zeros up to the end of the spot, then a second `FFD9`. A **beam search** (600 states)
+   picks each frame's quality and where filler goes, so quality stays high, filler stays small, and no
+   frame passes the TV's size limit (11,666 bytes).
+5. Quality is fitted to the space: about **quality 80** for 30 s of video (the video part has about
+   1.15 MB after the bad zone).
+6. **Long clips:** the audio may run up to `0xB0000` (≈116 s at 48 kbps; the app caps clips at 110 s).
+   The frame table grows by 8 bytes per frame; the clean run from `0xE1A00` holds tables for over 13,000
+   frames. At 5 fps the header's fps field is set to 5.
+
+**Known gap:** a 30 s MP3 is 181 KB, so it **must** cross the window at `0x1C000` (15.18–15.87 s of
+audio). Audio can't be moved out of the way like video can; this is the audio glitch in test G.
+
+---
+
+## 9. Hardware test log
+
+Clip: a 30 s music video (300 frames). All tests on the same physical tape.
+
+| Test | What changed | Result on the TV | What it proved |
+|---|---|---|---|
+| 1st flash | 97 s clip, frames up to ~17 KB | Stopped right away | Frames must stay ≤ ~11.6 KB; clips ≤ 35 s |
+| Vide 3 | 30 s, frames ≤ 6.5 KB | Played longer, stopped early; 1–2 glitched frames | |
+| v4 "safe layout" | Files split around uncertain blocks via the FAT chain | Stopped within a few frames | **TV ignores the FAT chain** |
+| A (title 21 / 5) | Only the title number changed | Both stopped at 4.0 s | Title irrelevant. Stop = frame 40, in window `0x5C000` |
+| B "gap" | Gaps between frames, offsets in the table | Stopped right away | **TV reads frames by size, back to back** |
+| C tail / seg | Filler inside frames (bug: frames rotated twice) | Garbled picture, ~10 s | Frames must be 128×160 |
+| D tail | Tail filler, upright | Stopped ~6–7 s | Died in window `0x7C000` |
+| D seg | COM-segment filler | Stopped ~10 s | Died in window `0x9C000` |
+| F tail / seg | Guarded windows ±1 KB around `0x1C600` | Stopped ~10–11 s | The guard was too narrow (missed `0x1C000–0x1C1FF`) |
+| **G tail** | **Full window guard + RES.BIN moved past `0xB0000–0xE0FFF`** | **Played all the way through.** One split-second audio glitch | **Custom video works.** Glitch = audio in window `0x1C000` |
+| G seg | Same layout, COM filler | *(not reported yet)* | |
+| G (follow-up) | Owner places the audio glitch "closer to 13 s" | – | The clip's own MP3 is clean at 12–14.5 s, factory soundtracks show no shared noise anywhere (see 6.7), and test G's read load at 13 s is ordinary. The only tape-variable audio is the window at 15.18–15.44 s, so it remains the prime suspect (timing by ear while watching can be off by ~2 s). |
+| I (owner's clip) | **110 s** clip from the app's long mode | **Cut out as soon as it started** | The TV rejects something about long clips up front (not a scrambling problem, which would play for a while first). Suspects: frame count / table size (1,100 frames, 8.8 KB table vs factory max 349 / 2.8 KB) or audio size (~660 KB vs factory max ~210 KB). |
+| K *(pending)* | Music video looped to **40 s, 400 frames** (table 3.2 KB), audio 40 s | | Just past the factory maximum of 349 frames |
+| L *(pending)* | **60 s, 600 frames** (table 4.8 KB), audio 60 s | | Bigger table and longer audio together |
+| M *(pending)* | **30 s video (300 frames) + 60 s audio** | | Long audio alone. If M plays and L doesn't, the limit is the frame count; if M fails, it's the audio length |
+| J *(planned)* | The same clip at 5 fps | *(pending)* | Does the TV honour the fps field in the header? |
+| H | G tail with the 1,568 audio bytes in `0x1C000–0x1C5FF` and `0x1C700–0x1C71F` scrambled with the plain 4 KB keystream instead | *(pending)* | If clean: this tape uses the "plain" variant in the audio window |
+
+---
+
+## 10. The app: Minibrands Real TV Flasher
+
+**Current version: 1.0.** A desktop app (Python) for **Windows and Linux** (SteamOS included) with three parts:
+
+- **Player:** opens a tape dump or encoded image like a media player. Rotates frames upright, plays the
+  MP3 in sync, marks frames that fail the strict JPEG check, can export to MP4.
+- **Encoder:** loads any video format (via ffmpeg), has a draggable in/out trimmer and crop/fit/stretch
+  options, fits quality to the tape, and builds the image with the safe layout in section 8.
+  - **Long mode (experimental):** clips up to **110 s** (the audio has to end before `0xB0000`, which
+    allows ~116 s at 48 kbps). Quality can drop to 10 for long clips. The trimmer shows the expected
+    quality and flags anything past 35 s (longer than any factory tape) as untested.
+  - **Frame rate:** 10 fps (factory) or **5 fps**, which halves the video size. 5 fps only works if the
+    TV reads the fps field from the `RES.BIN` header (not confirmed yet).
+  - Rough capacity with real footage (music video, ~3.6 KB/frame at q80): 60 s at 10 fps ≈ quality 40;
+    90 s at 5 fps ≈ quality 55. A worst-case busy test pattern gave 60 s @ 10 fps → q13 and 90 s @ 5 fps → q25;
+    90 s @ 10 fps doesn't fit for that kind of footage.
+- **Flasher:** detects the tape through the RP2040, optionally **backs up** first (two reads compared;
+  can be **skipped** with a checkbox), writes, verifies, retries, and tells you to **try the other
+  breakout** if anything fails.
+
+Runs in **its own window**: pywebview with Edge WebView2 on Windows, and a bundled Qt WebEngine on Linux.
+`--browser` opens it in your web browser instead, and it falls back to that automatically if no window
+toolkit works.
+
+**Builds:** one PyInstaller recipe (`minibrands.spec`) is used by `Build Windows exe.bat`, `build_linux.sh`
+and the GitHub Actions workflow (`.github/workflows/build.yml`). The workflow builds **Windows x64** (zip)
+and **Linux x64** (tar.gz, Ubuntu 22.04 base for wide compatibility) from the Actions tab. Pushing a `v*` tag
+also creates a **draft release** with both attached. The Linux build is trimmed to the Qt parts the web
+engine needs, but it's still ~240 MB compressed because it carries a whole Chromium engine. On Linux,
+flashing needs serial-port access (`uucp` group on SteamOS/Arch, `dialout` on Debian/Ubuntu), and the app
+says so if the port is refused. **Keep the repository private if it contains the keystore** (`data/keystore.npz`
+includes the collaborator's private work).
+
+---
+
+## 11. The TV main board
+
+From a photo of an opened TV (another owner's):
+
+| Part | Marking | Notes |
+|---|---|---|
+| U1 | **JL** logo, **AK26FP00119-51C8**, QFP-48 | JieLi SoC: the decoder, probably with built-in flash |
+| U5 | **8002D**, SOIC-8 | audio power amplifier, **not** a flash chip |
+| Y1 | 24.000 MHz | crystal |
+| Pads | **DM**, (likely **DP**), **GND**, **VCC** | JieLi USB download/debug pads |
+| J1 / J4 | FPC connectors | display and tape connector flex |
+| Silk | `20260604_V1.6` | board revision/date |
+
+**No external firmware flash to clip onto.** The firmware, and with it the full descrambling rule,
+almost certainly lives inside the JieLi chip. It may be readable through the DM/DP pads with
+**jl-uboot-tool** (not yet tried). A firmware dump would explain the tape-specific areas in section 6.6.
+
+---
+
+## 12. Dumps collected so far
+
+19 distinct 2 MB tape images (18 new plus the original). `backup_20261205_144620.bin` is byte-identical
+to `Saved_by_the_bell_1.bin`. Tapes 12–18 are **rev B** boards. `tape18` (T1-000) is laid out
+differently and isn't used for key work yet.
+
+| Image | 00.MP3 size | RES.BIN start | RES.BIN size |
+|---|---|---|---|
+| original (first dump) | 151,880 | `0x2AE00` | 1,882,632 |
+| Saved_by_the_bell_1 | 148,208 | `0x2A000` | 1,870,442 |
+| tape2 | 190,544 | `0x34600` | 1,817,086 |
+| tape3 | 195,512 | `0x35800` | 1,841,331 |
+| tape4 | 160,304 | `0x2D000` | 1,787,628 |
+| tape5 | 209,768 | `0x39000` | 1,836,751 |
+| tape6 | 153,392 | `0x2B400` | 1,885,850 |
+| tape7 | 189,464 | `0x34200` | 1,801,892 |
+| tape8 | 156,200 | `0x2C000` | 1,867,604 |
+| tape9 | 142,160 | `0x28800` | 1,879,594 |
+| tape10 | 168,296 | `0x2EE00` | 1,821,578 |
+| tape11 | 175,640 | `0x30C00` | 1,822,215 |
+| tape12 | 150,800 | `0x2AA00` | 1,855,885 |
+| tape13 | 154,688 | `0x2BA00` | 1,840,231 |
+| tape14 | 178,664 | `0x31600` | 1,855,235 |
+| tape15 | 156,632 | `0x2C000` | 1,839,329 |
+| tape16 | 156,200 | `0x2C000` | 1,807,814 |
+| tape17 | 165,056 | `0x2E200` | 1,856,246 |
+| tape18 | 166,568 | `0x2E800` | 1,803,287 |
+
+---
+
+## 13. Dead ends: things that are NOT true
+
+These ate a lot of time, so they're listed here to save the next person:
+
+- ❌ "DI isn't routed, so sealed tapes can't be read." DI is bridged to DO through R21.
+- ❌ "The signals are on D+/D-/SBU." On rev A they are on the A5, A9 and B5 contacts.
+- ❌ "Sealed tapes don't make contact." The failures were **upside-down insertion** and **a different pinout**.
+- ❌ "It's the jl-misctools ENC cipher with some chip key." Every key and variant tested: no match.
+- ❌ "Each tape has its own key." ~98% of the keystream is identical on every tape…
+- ❌ …but also ❌ "**The keystream is the same on every tape everywhere.**" It isn't, in the windows and
+  in `0xB0000–0xE0FFF` (section 6.6).
+- ❌ "The dumps have read errors." Two dumps of the same tape are byte-identical.
+- ❌ "The TV follows the FAT chain." It reads each file as one solid run.
+- ❌ "The TV uses the frame table's offsets." It reads frames back to back by size.
+- ❌ "The title number sets the playback length." It doesn't.
+- ❌ "The early stops come from uncertain key bytes in general." Every frame of the failing tests sat on
+  bytes verified by ≥ 2 perfect factory frames. The stops came from the **tape-specific areas**.
+- ❌ "Our JPEGs are malformed." Their structure matches the factory frames, and data rates are lower than
+  factory tapes.
+- ❌ Hand-built keystreams guessed sector by sector (stalled around 95%).
+
+---
+
+## 14. Open questions / next steps
+
+- [ ] **Audio glitch at ~15.2 s** (window `0x1C000`): test H tries the other key variant there.
+- [ ] Find the rule that decides each tape's variant in the windows and in `0xB0000–0xE0FFF`. If it
+      becomes predictable, `RES.BIN` can use the whole chip again (≈ +0.6 MB, higher quality).
+- [ ] Explain the low linear complexity of bit 0 of the keystream (section 6.1); it may lead to the
+      generator.
+- [ ] Confirm the rev B JEDEC ID (expected `C2 23 15`) and document the rev B pinout (section 2.4).
+- [ ] Decide between "tail" and "seg" filler for good (tail is the current default and is proven).
+- [ ] Optional shortcut: dump the TV firmware through the DM/DP pads with jl-uboot-tool.
+- [ ] Clips shorter than ~15 s avoid the audio window completely; consider offering that as an option.
+- [ ] Long mode: confirm the TV plays past 35 s (test I) and honours 5 fps (test J). Long clips cross more
+      audio windows (about every 21.8 s of audio: ~15, 37, 59, 81 s), so expect a glitch at each until the
+      window issue is solved.
+
+---
+
+## 15. Suggested repository layout
+
+```
+minibrands-real-tv-flasher/
+├── .github/workflows/build.yml   Windows + Linux builds, draft release on v* tags (must be at the repo root)
+├── README.md                 ← this document
+├── LICENSE
+├── app/                      Minibrands Real TV Flasher (section 10)
+│   ├── app.py
+│   ├── core/                 tapefmt.py, media.py, flasher.py, tapefw.py
+│   ├── web/                  UI (index.html, app.js, style.css, icon)
+│   ├── data/                 keystore.npz  ← private, don't publish
+│   ├── requirements.txt
+│   ├── minibrands.spec       PyInstaller recipe shared by every build
+│   ├── Build Windows exe.bat
+│   ├── build_linux.sh
+│   └── RELEASE_NOTES_v1.0.md
+├── tools/
+│   ├── tape_tool.py          PC-side reader/writer
+│   └── tapefw.py             RP2040 MicroPython 2-wire SPI firmware (sent at runtime)
+├── docs/
+│   ├── hardware.md           section 2 + photos
+│   ├── format.md             section 5
+│   ├── cipher.md             section 6
+│   ├── tv-behaviour.md       sections 7–9
+│   └── tv-board.md           section 11
+├── research/
+│   ├── ks_base_4k.bin        exact 4 KB base keystream (section 6.2)
+│   └── scripts/              analysis scripts
+└── Images/                   board and wiring photos (your own)
+```
+
+**Do not commit tape dumps or decoded media** (see the legal note).
+
+---
+
+## 16. Wiring with the RP2040-Zero and breakout boards
+
+The tapes have two types of chips and each have different wiring<br>
+<img src="Images/Version 1.jpg" alt="Version 1" width="200"><br>
+Version 1<br><br>
+
+<img src="Images/Version 2.jpg" alt="Version 2" width="200"><br>
+Version 2<br><br>
+
+Version 1 breakout board<br>
+<img src="Images/brake out board v1.jpg" alt="Version 1 breakout board" width="200"><br><br>
+
+Tape orientation for version 1 breakout board<br>
+<img src="Images/wireing for version 1.jpg" alt="Version 1 orientation" width="200"><br><br>
+
+Version 2 breakout board<br>
+<img src="Images/brake out board v2.jpg" alt="Version 2 breakout board" width="200"><br><br>
+
+Tape orientation for version 2 breakout board<br>
+<img src="Images/wiring for version 2.jpg" alt="Version 2 orientation" width="200"><br><br>
+
+Wiring on the RP2040-Zero<br>
+<img src="Images/pi zero.jpg" alt="RP2040-Zero wiring" width="200"><br><br>
+
+`WAVESHARE_RP2040_ZERO-20260824-v1.29.0.uf2` is the firmware used on the RP2040-Zero.
+
+**Amazon links:**<br>
+RP2040-Zero - <https://a.co/d/00jnzTXN><br>
+Breakout boards - <https://a.co/d/0dZuDpC0>
+
+---
+
+## 17. Legal note
+
+The tape contents (audio, video, characters, show clips) are copyrighted by MGA Entertainment and the
+respective rights holders. Publish the **tools, documentation and findings**, but **not** dumps or
+decoded media. The 4 KB base keystream is a hardware/format fact, not media, and is fine to include.
+The full keystore builds on a collaborator's private work: **don't publish it** without their OK.
+Reverse engineering for interoperability and personal use is the intent here. Check the rules where
+you live if you plan to distribute anything beyond tools and documentation.
