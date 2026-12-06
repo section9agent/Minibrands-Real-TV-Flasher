@@ -450,7 +450,7 @@ miniverse-tape-tools/
 **Do not commit tape dumps** (see below). Keep them local or share them privately.
 
 ---
-## Wireing with the Pi Zero i used and the brake out boards i used
+## Wireing with the Pi Zero I used and the brake out boards I used
 
 The tapes have two types of chips and each have different wireing<br>
 <img src="Images/Version 1.jpg" alt="Version 1" width="200"><br>
