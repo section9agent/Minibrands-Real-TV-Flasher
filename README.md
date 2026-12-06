@@ -452,30 +452,27 @@ miniverse-tape-tools/
 ---
 ## Wireing with the Pi Zero i used and the brake out boards i used
 
-The tapes have two types of chips and each have different wireing
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="Images/Version 1.jpg">
-  <img alt="Version 1" src="Images/Version 1.jpg">
-</picture>
-Version 1
+The tapes have two types of chips and each have different wireing<br>
+<img src="Images/Version 1.jpg" alt="Version 1" width="200"><br>
+Version 1<br><br>
 
-![Alt text](images/Version 2.jpg)
-Version 2
+<img src="Images/Version 2.jpg" alt="Version 1" width="200"><br>
+Version 2<br><br>
 
-Version 1 Brake out board
-![Alt text](images/brake out board v1.jpg)
+Version 1 Brake out board<br>
+<img src="Images/brake out board v1.jpg" alt="Version 1" width="200"><br><br>
 
-tape orientation for version 1 brake out board
-![Alt text](images/wireing for version 1.jpg)
+tape orientation for version 1 brake out board<br>
+<img src="Images/wireing for version 1.jpg" alt="Version 1" width="200"><br><br>
 
-Version 2 Brake out board
-![Alt text](images/brake out board v2.jpg)
+Version 2 Brake out board<br>
+<img src="Images/brake out board v2.jpg" alt="Version 1" width="200"><br><br>
 
-tape orientation for version 2 brake out board
-![Alt text](images/wireing for version 2.jpg)
+tape orientation for version 2 brake out board<br>
+<img src="Images/wiring for version 2.jpg" alt="Version 1" width="200"><br><br>
 
-Wireing on the Pi Zero
-![Alt text](images/pi zero.jpg)
+Wireing on the Pi Zero<br>
+<img src="Images/pi zero.jpg" alt="Version 1" width="200"><br><br>
 
 WAVESHARE_RP2040_ZERO-20260824-v1.29.0.uf2 is the firmware used on the Pi Zero
 
