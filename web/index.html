@@ -12,11 +12,12 @@
 <div class="sky"></div><div class="sun"></div><div class="grid"></div>
 
 <header>
-  <div class="logo">MINIBRANDS REAL TV <span>FLASHER</span> <small class="ver">v1.2</small></div>
+  <div class="logo">MINIBRANDS REAL TV <span>FLASHER</span> <small class="ver">v1.3</small></div>
   <nav>
     <button class="tab active" data-tab="player">▶ Player</button>
     <button class="tab" data-tab="encoder">◉ Encoder</button>
     <button class="tab" data-tab="flasher">⚡ Flasher</button>
+    <button class="tab" id="about-btn">ⓘ About</button>
   </nav>
   <div id="status" class="status"></div>
 </header>
@@ -103,6 +104,11 @@
               </select></label>
             <span class="dim" id="e-fpsnote"></span>
           </div>
+          <div class="seg" title="Safe: the layout proven on a real TV (test G). Compact: factory-style, video right after the audio, about 600 KB more room for picture quality; uses the fully recovered keystream, not yet tested on a TV.">
+            <span>Tape layout</span>
+            <label><input type="radio" name="layout" value="safe" checked> Safe (tested)</label>
+            <label><input type="radio" name="layout" value="compact"> Compact (more room, new)</label>
+          </div>
           <label class="check"><input type="checkbox" id="e-norm" checked> Even out the volume</label>
           <div class="row tight">
             <label class="lbl">Name <input id="e-name" class="small"></label>
@@ -163,12 +169,19 @@
         <h3>3 · Flash</h3>
         <div class="row">
           <button id="f-flash" class="btn hot">⚡ Flash tape</button>
-          <button id="f-backup" class="btn ghost">Back up this tape instead</button>
         </div>
         <label class="check"><input type="checkbox" id="f-dobackup" checked> Back up the tape before writing <span class="dim">(adds about a minute)</span></label>
         <p class="dim">Every sector is verified after writing. Untick the backup for tapes you've already saved or don't care about.</p>
         <div id="f-job" class="job" hidden></div>
         <div id="f-result" class="result" hidden></div>
+      </div>
+      <div class="card">
+        <h3>Back up a tape</h3>
+        <p class="dim">Reads the whole tape twice, checks both reads match, and saves it to the backups folder,
+          named after what's on it. Nothing is written to the tape.</p>
+        <div class="row"><button id="f-backup" class="btn">💾 Back up tape</button></div>
+        <div id="b-job" class="job" hidden></div>
+        <div id="b-result" class="result" hidden></div>
       </div>
     </div>
     <div class="side">
@@ -186,6 +199,24 @@
 </section>
 </main>
 
+<div id="about" class="modal" hidden>
+  <div class="modal-box about-box">
+    <h3>Minibrands Real TV Flasher <span class="ver" id="about-ver">v1.3</span></h3>
+    <p>Put your own video on Mini Brands / Miniverse "Real TV" tapes. Play, encode, back up and flash, with no soldering.</p>
+    <h4>Made possible by</h4>
+    <ul class="credits">
+      <li><b>section9agent</b><span>Project lead: hardware reverse engineering, the no-solder reader, tape dumps, every test flash on a real TV, and this app.</span></li>
+      <li><b>External_Green6645</b><span>Hardware reverse engineering and tape dumping, plus research and collaboration on the tapes and their scrambling.</span></li>
+      <li><b>mmoye9</b><span>The fully recovered keystream (17-table model, "Real TV research handoff v0.2") that decodes every factory frame and powers the compact layout.</span></li>
+    </ul>
+    <p class="dim">Built with help from Claude (Anthropic). Uses ffmpeg, Pillow, NumPy, pyserial and pywebview.</p>
+    <p class="dim">Tape content belongs to MGA Entertainment and its rights holders. Please don't share dumps or decoded factory media; share your own creations instead.</p>
+    <div class="row" style="justify-content:space-between;margin-top:12px">
+      <a href="https://github.com/section9agent/Minibrands-Real-TV-Flasher" target="_blank" rel="noopener" class="btn ghost">GitHub project ↗</a>
+      <button class="btn" id="about-close">Close</button>
+    </div>
+  </div>
+</div>
 <div id="modal" class="modal" hidden>
   <div class="modal-box">
     <h3 id="m-title"></h3>

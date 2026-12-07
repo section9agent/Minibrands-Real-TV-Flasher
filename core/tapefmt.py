@@ -41,19 +41,47 @@ class TapeError(Exception):
 
 
 # ----------------------------------------------------------------------------------------- keystore ----
-class Keystore:
-    """One key byte per flash address + confidence (3 observed, 2 inferred, 1 model-predicted, 0 rule/unknown)."""
+def recovered_keystream(tables: bytes) -> np.ndarray:
+    """Address-only keystream from 17 x 4 KiB tables (recovered model from the "Real TV research handoff v0.2";
+    decodes 5,263 / 5,263 factory frames). For 32 KiB chunk c and offset off:
+      in chunks with c % 4 == 3, offsets 0x4000-0x45FF, 0x4700-0x473F and 0x4770-0x4777 (except 0x4775)
+      use the previous chunk; table group = c // 4 + (c % 4 == 2), except chunks 14/30/46/62 -> 16/0/4/8."""
+    t = np.frombuffer(tables, np.uint8)
+    if len(t) != 17 * 4096:
+        raise ValueError("keystream_tables.bin must be 69,632 bytes")
+    a = np.arange(SIZE, dtype=np.int64)
+    c, off = a // 0x8000, a % 0x8000
+    exc = (c % 4 == 3) & (((off >= 0x4000) & (off < 0x4600)) | ((off >= 0x4700) & (off < 0x4740)) |
+                          ((off >= 0x4770) & (off < 0x4778) & (off != 0x4775)))
+    c = c - exc
+    g = c // 4 + (c % 4 == 2)
+    for chunk, grp in ((14, 16), (30, 0), (46, 4), (62, 8)):
+        g[c == chunk] = grp
+    return t[g * 4096 + (a & 0xFFF)].copy()
 
-    def __init__(self, path: Path | None = None):
-        d = np.load(path or DATA / "keystore.npz")
-        self.key = d["key"].astype(np.uint8)
-        self.conf = d["conf"].astype(np.uint8)
-        # Every 128 KB, around 0x1C600, the scrambling differs from tape to tape (factory frames fail there on
-        # ~60% of tapes; custom tapes stopped there). Never put data the decoder reads in that window.
-        for z in range(ZONE_AT, len(self.conf), ZONE_PERIOD):
-            lo, hi = max(0, z - ZONE_LO), min(len(self.conf), z + ZONE_HI)
-            self.conf[lo:hi] = np.minimum(self.conf[lo:hi], 1)
-        self.conf[BAD_LO:BAD_HI] = np.minimum(self.conf[BAD_LO:BAD_HI], 1)
+
+class Keystore:
+    """One key byte per flash address, plus 'conf' (3 = usable for data the TV decodes).
+    layout "compact": the whole media area is usable (factory-style layout).
+    layout "safe":    the 128 KB windows and 0xB0000-0xE0FFF are kept free of decoded data, as in hardware test G."""
+
+    def __init__(self, layout: str = "safe", path: Path | None = None):
+        self.layout = layout
+        tables = DATA / "keystream_tables.bin"
+        if path is None and tables.exists():
+            self.key = recovered_keystream(tables.read_bytes())
+            self.conf = np.full(SIZE, 3, np.uint8)
+            self.source = "recovered 17-table model"
+        else:                                                    # older per-byte keystore (keystore.npz)
+            d = np.load(path or DATA / "keystore.npz")
+            self.key = d["key"].astype(np.uint8)
+            self.conf = d["conf"].astype(np.uint8)
+            self.source = "per-byte keystore"
+        if layout == "safe":
+            for z in range(ZONE_AT, len(self.conf), ZONE_PERIOD):
+                lo, hi = max(0, z - ZONE_LO), min(len(self.conf), z + ZONE_HI)
+                self.conf[lo:hi] = np.minimum(self.conf[lo:hi], 1)
+            self.conf[BAD_LO:BAD_HI] = np.minimum(self.conf[BAD_LO:BAD_HI], 1)
 
 
 # ----------------------------------------------------------------------------------------- FAT12 -------
@@ -570,6 +598,8 @@ def clusters(n: int) -> int:
 
 def capacity_bytes(ks: "Keystore | None" = None) -> int:
     """Bytes available for 00.MP3 + RES.BIN together (cluster-rounded), minus clusters that get skipped."""
+    if LAYOUT == "compact":
+        return (MAX_SECTORS - DATA_SECTOR - 1) * SECTOR
     # audio sits before the bad zone, video after it; this is the video part plus a typical 30 s MP3
     return (MAX_SECTORS * SECTOR - RES_FLOOR) + 180_000
 
@@ -608,8 +638,13 @@ def bad_clusters(ks: "Keystore") -> set:
     return _BAD
 
 
+LAYOUT = "safe"        # "safe" (hardware-tested test G layout) or "compact" (factory-style); set by the encoder
+
+
 def res_cluster(mp3_len: int) -> int:
-    """First cluster of RES.BIN: right after the MP3, but never before RES_FLOOR."""
+    """First cluster of RES.BIN: right after the MP3 (compact), or never before RES_FLOOR (safe)."""
+    if LAYOUT == "compact":
+        return 3 + clusters(mp3_len)
     floor = (RES_FLOOR - DATA_ADDR) // SECTOR + 2
     return max(3 + clusters(mp3_len), floor)
 
@@ -647,7 +682,7 @@ def fits_safe(mp3_len: int, jpegs: list[bytes], ks: "Keystore | None") -> bool:
 
 
 def fits(mp3_len: int, res_len: int, ks: "Keystore | None" = None) -> bool:
-    if DATA_ADDR + SECTOR + clusters(mp3_len) * SECTOR > BAD_LO:      # audio must end before the bad zone
+    if LAYOUT == "safe" and DATA_ADDR + SECTOR + clusters(mp3_len) * SECTOR > BAD_LO:   # audio before the bad zone
         return False
     _, last = allocate([mp3_len, res_len], ks)
     return DATA_SECTOR + last - 1 <= MAX_SECTORS

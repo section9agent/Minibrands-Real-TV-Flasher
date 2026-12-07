@@ -205,13 +205,14 @@ const Encoder = (() => {
   window.addEventListener("resize", guide);
   $$("input[name=fit]").forEach((r) => (r.onchange = () => { guide(); estimate(); }));
   $("#e-fps").onchange = () => estimate();
+  $$("input[name=layout]").forEach((r) => (r.onchange = () => estimate()));
 
   async function estimate() {
     if (!src) return;
     $("#e-cap").textContent = "measuring…";
     try {
       const len = Math.max(1, tout - tin);
-      const r = await api("/api/encoder/estimate", { start: tin, duration: len, fit: fit(), fps: fps() });
+      const r = await api("/api/encoder/estimate", { start: tin, duration: len, fit: fit(), fps: fps(), layout: $("input[name=layout]:checked").value });
       maxQ90 = r.max_seconds_q90; LIMIT = autoFps() ? MAXF / 5 : (r.limit || LIMIT); FACTORY = r.factory_max || FACTORY; qAt = r.seconds_at_q || {};
     } catch (e) {}
     layout();
@@ -267,7 +268,7 @@ const Encoder = (() => {
     v.pause();
     $("#e-result").hidden = true;
     if (tout - tin > LIMIT + 0.01) { const el = $("#e-job2"); el.hidden = false; el.className = "job err"; el.textContent = `At ${fps()} fps a tape holds at most ${LIMIT} seconds. Drag the end handle in${!autoFps() && fps() > 5 ? " or pick Auto / a lower frame rate" : ""}.`; return; }
-    const body = { start: tin, duration: tout - tin, fit: fit(), fps: fps(), normalize: $("#e-norm").checked,
+    const body = { start: tin, duration: tout - tin, fit: fit(), fps: fps(), layout: $("input[name=layout]:checked").value, normalize: $("#e-norm").checked,
                    title: +$("#e-title").value || 21, name: $("#e-name").value };
     $("#e-encode").disabled = true;
     try {
@@ -276,6 +277,7 @@ const Encoder = (() => {
       el.hidden = false;
       el.className = "result" + (r.quality < 90 || r.risky ? " warn" : "");
       el.innerHTML = `<div>Saved <b>${esc(r.name)}</b> · ${r.seconds} s · ${r.frames} frames at ${r.fps} fps · picture quality ${r.quality}${r.quality < 90 ? " (lowered to fit)" : ""} · largest frame ${r.max_frame.toLocaleString()} bytes · ${r.free_kb} KB free</div>
+        ${r.layout === "compact" ? `<div class="dim" style="margin-top:6px;color:var(--sun1)">Compact layout: factory-style placement with the recovered keystream. Not tested on a TV yet; tell us how it plays!</div>` : ""}
         ${r.fps !== 10 ? `<div class="dim" style="margin-top:6px">Saved at ${r.fps} fps so it fits the TV's 512-frame limit. Motion is a little choppier than factory tapes (10 fps).</div>` : ""}
         ${r.risky ? `<div class="dim" style="margin-top:6px">${r.risky} of ${r.frames} frames sit on parts of the tape where the scrambling key isn't fully confirmed yet. They may show small glitches on the TV.</div>` : `<div class="dim" style="margin-top:6px">Every frame is laid out around the unconfirmed parts of the tape.${r.squeezed ? ` ${r.squeezed} frame(s) had to be made lower quality to squeeze between them.` : ""}</div>`}
         <div class="row"><button class="btn ghost" id="e-toplayer">▶ Preview in Player</button><button class="btn hot" id="e-toflash">⚡ Send to Flasher</button></div>`;
@@ -347,15 +349,33 @@ const Flasher = (() => {
     finally { $("#f-flash").disabled = $("#f-backup").disabled = false; }
   };
   $("#f-backup").onclick = async () => {
-    $("#f-result").hidden = true;
+    const out = $("#b-result"); out.hidden = true;
     $("#f-flash").disabled = $("#f-backup").disabled = true;
     try {
-      const r = await runJob(api("/api/flasher/backup", { port: $("#f-port").value }), $("#f-job"));
-      const el = $("#f-result"); el.hidden = false; el.className = "result";
-      el.innerHTML = `Saved <b>${esc(r.path)}</b><div class="row"><button class="btn ghost" id="f-play">▶ Open in Player</button></div>`;
-      $("#f-play").onclick = () => { showTab("player"); $("#p-path").value = r.path; Player.open(r.path).catch(() => {}); };
+      const r = await runJob(api("/api/flasher/backup", { port: $("#f-port").value }), $("#b-job"));
+      out.hidden = false; out.className = "result";
+      const what = r.custom ? "One of your own encodes" : r.known ? `Show ${esc(r.tag || "")}` : r.tag ? `Factory title <b>${esc(r.tag)}</b> (not named yet)` : "Couldn't read a title from this tape";
+      out.innerHTML = `<div class="row" style="align-items:flex-start;gap:14px">
+          ${r.thumb ? `<img src="${r.thumb}" alt="" style="width:160px;border-radius:8px;border:1px solid var(--line)">` : ""}
+          <div style="flex:1">
+            <div><b>Backed up.</b> ${what}${r.seconds ? ` · ${r.seconds} s · ${r.frames} frames` : ""}</div>
+            <div class="dim" style="margin:6px 0">Saved as <b id="b-path">${esc(r.path)}</b></div>
+            ${r.custom ? "" : `<div class="row tight"><input id="b-name" placeholder="Name this tape, e.g. Saved by the Bell" value="${r.known ? esc(r.name) : ""}" style="flex:1">
+              <button class="btn ghost" id="b-save">${r.known ? "Rename" : "Save name"}</button></div>
+              <div class="dim" style="margin-top:4px">${r.tag ? `The name is remembered for ${esc(r.tag)}, so future backups of this show are named automatically.` : ""}</div>`}
+            <div class="row" style="margin-top:8px"><button class="btn ghost" id="b-play">▶ Open in Player</button></div>
+          </div></div>`;
+      let path = r.path;
+      $("#b-play").onclick = () => { showTab("player"); $("#p-path").value = path; Player.open(path).catch(() => {}); };
+      const save = $("#b-save");
+      if (save) save.onclick = async () => {
+        try {
+          const n = await api("/api/backup/name", { path, tag: r.tag, name: $("#b-name").value });
+          path = n.path; $("#b-path").textContent = n.path; save.textContent = "Saved ✓"; refresh();
+        } catch (e) { alert(e.message); }
+      };
       refresh();
-    } catch (e) { tryOther($("#f-result"), e.message); }
+    } catch (e) { tryOther(out, e.message); }
     finally { $("#f-flash").disabled = $("#f-backup").disabled = false; }
   };
   return { refresh, select };
@@ -363,3 +383,9 @@ const Flasher = (() => {
 
 status();
 Player.recent();
+
+// ---------------------------------------------------------------------------------------------- About
+$("#about-btn").onclick = (e) => { e.stopPropagation(); $("#about").hidden = false; };
+$("#about-close").onclick = () => ($("#about").hidden = true);
+$("#about").onclick = (e) => { if (e.target.id === "about") $("#about").hidden = true; };
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") $("#about").hidden = true; });

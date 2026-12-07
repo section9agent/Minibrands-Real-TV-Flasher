@@ -4,12 +4,12 @@ Reverse engineering of the mini VHS tapes used by MGA's **Mini Brands / Minivers
 how to read and write **sealed** tapes with no soldering, what is stored on them, how the media
 scrambling works, and how to put **your own video** on a tape.
 
-> **Status (6 Dec 2026):** Reading, backing up, cloning and rewriting sealed tapes all **work**.
-> The storage format is fully known. **A custom 30-second music video now plays all the way through on
-> a real TV** (test G, see [section 9](#9-hardware-test-log)), with one short audio glitch at about 15 s
-> that is still being worked on. The scrambling is about 98% solved; the remaining 2% sits in places
-> where it **differs from tape to tape**, and the encoder now lays files out so the video never
-> depends on those places.
+> **Status (7 Dec 2026):** Reading, backing up, cloning and rewriting sealed tapes all **work**.
+> The storage format is fully known. **Custom video plays on a real TV**: 30 s at 10 fps (test G), up to
+> 51.2 s at 10 fps and 60 s at 5 fps (tests K, Q, P). **The scrambling is now fully recovered**: a
+> 17-table, address-only keystream model by **mmoye9** decodes all 5,263 factory frames (section 6.6).
+> The one remaining audio glitch (at ~15.5 s) is explained by 39 key bytes the old keystore had wrong;
+> tests U and V check the fix and a factory-style "compact" layout on hardware.
 
 ---
 
@@ -32,6 +32,7 @@ scrambling works, and how to put **your own video** on a tape.
 15. [Suggested repository layout](#15-suggested-repository-layout)
 16. [Wiring with the RP2040-Zero and breakout boards](#16-wiring-with-the-rp2040-zero-and-breakout-boards)
 17. [Legal note](#17-legal-note)
+18. [Credits](#18-credits)
 
 ---
 
@@ -47,9 +48,9 @@ scrambling works, and how to put **your own video** on a tape.
 | Filesystem | **FAT12**, unscrambled metadata. Files: `01/00.MP3` (audio) and `RES.BIN` (video) |
 | Audio | ID3v2.3 tag (32 bytes), then MPEG-1 Layer III, **48 kbps, 32 kHz, mono**, 216-byte frames |
 | Video | `RES.BIN` = "ANIM" container of **baseline JPEG frames, 128×160 stored (160×128 shown), 10 fps** |
-| Scrambling | **XOR with a keystream.** About 98% of it depends only on the flash address and is the same on every tape. In two kinds of area it **varies from tape to tape** (section 6.6). File data only; FAT area is plain. |
+| Scrambling | **XOR with a keystream that depends only on the flash address**, the same on every tape and both board revisions. Fully recovered as 17 × 4 KB tables plus a small exception rule (section 6.6). File data only; FAT area is plain. |
 | Cloning | A byte-exact 2 MB image copied to a tape plays |
-| Custom video | **Works** with the layout in section 8 (frames kept away from the tape-specific areas) |
+| Custom video | **Works** (section 8). Limits: **512 frames** per tape, fps field honoured (5–10 fps), frames ≤ ~11.6 KB |
 
 ---
 
@@ -299,19 +300,18 @@ Frames:
 ### 6.1 What it is
 
 ```
-stored_byte = plain_byte XOR KS(flash_address [, something tape-specific in a few places])
+stored_byte = plain_byte XOR KS(flash_address)
 ```
 
 - **XOR only**, so the same operation decrypts and encrypts.
-- Over **~98% of the chip, KS depends only on the flash address** and is the same on every tape and
-  both board revisions.
-- In **two kinds of area KS differs between tapes** (section 6.6). This was the last big blocker for
-  custom video.
+- **KS depends only on the flash address**, and is the same on every tape and both board revisions
+  (confirmed by the recovered model decoding every factory frame on all 19 dumps, section 6.6).
 - It is **not** the JieLi "ENC" cipher from `jl-misctools` (CRC16 LFSR, poly `0x1021`, 32-byte blocks).
-  Re-tested in Dec 2026 against the full keystore: no 16-bit LFSR seed (8 bit-order/shift variants) and
-  no byte-wise CRC16 table generator (CCITT, reflected CCITT, CRC16, CRC16/ARC) reproduces it.
-  Berlekamp–Massey gives a linear complexity of only **~17 for bit 0** of the key bytes, but **~32
-  (random-like) for bits 1–7**. So the generator is structured, but not a plain LFSR.
+  Re-tested in Dec 2026: no 16-bit LFSR seed (8 bit-order/shift variants) and no byte-wise CRC16 table
+  generator (CCITT, reflected CCITT, CRC16, CRC16/ARC) reproduces it. Berlekamp–Massey gives a linear
+  complexity of only **~17 for bit 0** of the key bytes, but **~32 (random-like) for bits 1–7**. So the
+  generator is structured, but not a plain LFSR. The real algorithm is still unknown, but the recovered
+  tables make it unnecessary for decoding and encoding.
 
 ### 6.2 Base keystream (exact)
 
@@ -366,34 +366,46 @@ this dump set.
 - With today's keys, **4,628 of 4,986 factory frames (93%) decode perfectly**.
 - Essentially every byte of the video area is covered by at least one perfectly decoding factory frame.
 
-### 6.6 Where the keystream differs from tape to tape (key finding, Dec 2026)
+### 6.6 The fully recovered keystream (mmoye9, "Real TV research handoff v0.2", Dec 2026)
 
-**All 358 failing factory frames sit on bytes where other tapes' frames decode perfectly with the same
-keys.** So the keystream is not purely a function of address there; something tape-specific changes it.
-The failures cluster in exactly two kinds of area:
+An independent researcher, **mmoye9**, recovered the whole keystream as **17 tables of 4 KB**
+(`keystream_tables.bin`, 69,632 bytes, SHA-256 `112605fe…746352`) plus a short rule. For a flash address
+`a`, with 32 KB chunk `c = a // 0x8000` and offset `off = a % 0x8000`:
 
-| Area | Where | Evidence |
-|---|---|---|
-| **The window** | `0x1C000–0x1CFFF` in **every 128 KB** (`0x1C000`, `0x3C000`, `0x5C000`, … `0x1DC000`). = "odd 64 KB block, offset 0xC000" | Failure rate of factory frames peaks at **~60%** here (median elsewhere 4%). Strongest in `0x1C000–0x1C5FF` (keyed like the previous block on some tapes) and around `+0x700`. |
-| **"Class 6"** | `0xB0000–0xE0FFF` | **20–40%** of factory frames fail here, versus **0% in ~3,900 frames everywhere else** (outside the windows). Six bytes in every 1 KB unit (offsets `0x2D9–0x2DE`) have two possible keys. |
+1. If `c % 4 == 3` and `off` is in `0x4000–0x45FF`, `0x4700–0x473F`, or `0x4770–0x4777` (except `0x4775`),
+   use the **previous chunk** (`c -= 1`). These are the "windows" at `0x1C000`, `0x3C000`, … every 128 KB.
+2. Table group = `c // 4 + (c % 4 == 2)`, except chunks **14, 30, 46, 62 → groups 16, 0, 4, 8**.
+3. `KS(a) = tables[group × 4096 + (a & 0xFFF)]`.
 
-Everywhere else, the keys are effectively proven.
+The rule is empirical (found from the data, not from firmware), but it holds up:
 
-### 6.7 The audio area is clean (cross-tape check)
+| Check (our own strict decoder, our 19 dumps) | Old keystore (v1.2) | Recovered model |
+|---|---:|---:|
+| Factory frames decoding perfectly | 4,879 / 5,263 | **5,263 / 5,263** |
+| Tapes with every frame clean | 0 / 19 | **19 / 19** (incl. `tape18`, T1-000) |
 
-In the audio area only the 4-byte MP3 frame headers are directly verified; the rest of the keys are
-PREDICTED/INFERRED. Every tape's audio frames sit at the same addresses, so a wrong key byte would make
-**all** tapes click at the same frame. All 19 soundtracks were decoded and compared frame by frame
-(high-band energy per frame, against each tape's own baseline): **no frame after the shared silent intro
-shows a noise burst on more than 2 of 19 tapes.** The audio keys are right for factory tapes everywhere,
-including the window at `0x1C000` (where factory tapes simply use their own variant).
+- It differs from the old keystore in **24,807** key bytes, nearly all of them bytes the old keystore
+  had flagged as uncertain (920 in the windows, 582 in `0xB0000–0xE0FFF`, the rest scattered).
+- In the audio area it differs in exactly **39 bytes**, at `0x1C720–0x1C73F` and `0x1C770–0x1C777`
+  (all but `0x1C775`). In a clip those land at **15.49–15.50 s**: the audio glitch in test G.
+- The app (from 1.3) builds its keystream from these tables, verified byte-for-byte against mmoye9's
+  own `keystream()` function. The old per-byte keystore is no longer shipped.
 
-What decides which variant a tape gets is **unknown**. Ruled out:
-- a simple shift of the keystream (tested ±256 KB in 32-byte steps),
-- "high address bits latched at the start of a read burst" (frame-start or file-start based, any mask
-  from 4 KB to 128 KB: at most 11 of 358 frames fixed, likely chance).
+**Correction.** Earlier versions of this document said the keystream "differs from tape to tape" in the
+windows and in `0xB0000–0xE0FFF`. **That was wrong.** It was based on failing factory frames that sat
+on bytes where other tapes' frames passed a strict JPEG check. A strict Huffman check can occasionally
+pass bytes that are slightly wrong, so "another tape decodes here" did not prove the key was right. The
+old keystore was simply wrong in those places. The layout workaround built on that idea (section 8,
+"safe" layout) still works, because it kept video away from exactly the bytes that were wrong.
 
----
+### 6.7 The audio area (cross-tape check)
+
+In the audio area only the 4-byte MP3 frame headers were directly verified. Every tape's audio frames
+sit at the same addresses, so a wrong key byte would make every tape click at the same frame. All 19
+soundtracks decoded with the old keystore showed no shared noise burst; the 39 wrong bytes (above)
+didn't show up because they are only ~0.03 s of audio and fell inside the frames' data, which FFmpeg
+decodes without complaint. Both keystreams' audio is accepted by FFmpeg; whether the recovered one
+removes the audible glitch on the TV is what test U checks.
 
 ## 7. How the TV reads a tape
 
@@ -417,32 +429,34 @@ Learned by flashing test images to a real tape (section 9):
 
 ---
 
-## 8. Writing a custom tape: the safe layout
+## 8. Writing a custom tape
 
-This is what the encoder does now, and what played through in test G:
+The encoder offers two layouts. Both use the recovered keystream (section 6.6) and the same audio:
+`01/00.MP3` at `0x5C00`, ID3v2.3 (32 bytes), LAME 48 kbps / 32 kHz / mono, no Xing header, frame byte 3
+forced to `0xC0`, padded so it runs ~0.15 s past the video. Frames are always back to back (offsets =
+running sum of sizes), ≤ 11,666 bytes each, at most **512 frames**, fps 5–10 in the header.
 
-1. **Audio** `01/00.MP3` at `0x5C00`, as on factory tapes. ID3v2.3 (32 bytes), LAME 48 kbps / 32 kHz /
-   mono, no Xing header, frame byte 3 forced to `0xC0`, padded so it runs ~0.15 s past the video.
-2. **Video** `RES.BIN` starts at **`0xE1A00`**, past the "class 6" area (the first clean spot for its
-   frame table). Clusters in between are left free (FAT entry 0). Everything stays one contiguous run.
-3. **Frames back to back** (offsets = running sum of sizes, like the factory).
-4. **No byte that the JPEG decoder reads may sit on**:
-   - any window `0x1BF00–0x1D0FF` (every 128 KB, with a 256-byte margin), or
-   - any key byte that isn't confirmed.
-   Where a frame would cross one, the frame before it is sized to end just short, then gets
-   **tail filler**: zeros up to the end of the spot, then a second `FFD9`. A **beam search** (600 states)
-   picks each frame's quality and where filler goes, so quality stays high, filler stays small, and no
-   frame passes the TV's size limit (11,666 bytes).
-5. Quality is fitted to the space: about **quality 80** for 30 s of video (the video part has about
-   1.15 MB after the bad zone).
-6. **Long clips:** the audio may run up to `0xB0000` (≈116 s at 48 kbps; the app caps clips at 110 s).
-   The frame table grows by 8 bytes per frame; the clean run from `0xE1A00` holds tables for over 13,000
-   frames. At 5 fps the header's fps field is set to 5.
+### 8.1 Safe layout (hardware-tested, test G)
 
-**Known gap:** a 30 s MP3 is 181 KB, so it **must** cross the window at `0x1C000` (15.18–15.87 s of
-audio). Audio can't be moved out of the way like video can; this is the audio glitch in test G.
+1. **Video** `RES.BIN` starts at **`0xE1A00`**, past `0xB0000–0xE0FFF`. Clusters in between are left free
+   (FAT entry 0). Everything stays one contiguous run.
+2. **No byte the JPEG decoder reads may sit in** a window `0x1BF00–0x1D0FF` (every 128 KB, with a 256-byte
+   margin). Where a frame would cross one, the frame before it is sized to end just short, then gets
+   **tail filler**: zeros to the end of the window, then a second `FFD9`. A **beam search** (600 states)
+   picks each frame's quality and where filler goes.
+3. About **quality 80** for 30 s of video (≈1.15 MB of video space).
+4. The audio must end before `0xB0000` (≈116 s).
 
----
+These restrictions were workarounds for the old keystore's wrong bytes. With the recovered keystream
+they're no longer needed, but this layout is what has been proven on a TV.
+
+### 8.2 Compact layout (factory-style, new)
+
+Exactly how factory tapes are built: **`RES.BIN` right after the MP3**, no gaps, no filler, the whole
+chip (up to sector 4044). About **600 KB more room**: the same 30 s clip reaches **quality 90 with ~160 KB
+spare** (safe layout: quality 80). It relies on the recovered keystream being right in the windows and in
+`0xB0000–0xE0FFF`; factory tapes put their video there with these keys, and every factory frame decodes.
+**Not yet tested on a TV** (test V).
 
 ## 9. Hardware test log
 
@@ -474,18 +488,21 @@ Clip: a 30 s music video (300 frames). All tests on the same physical tape.
 | T | 570 frames (4,616 B) | Cut out immediately | (consistent with the 512 limit) |
 | **P** | **5 fps**, 300 frames = 60 s, audio 60 s | **Played the whole 60 s** | **The TV honours the fps field in the header.** If it ignored it, the video would have run at 10 fps and stopped at 30 s (playback ends with the video, test M) |
 | J *(planned)* | The same clip at 5 fps | *(pending)* | Does the TV honour the fps field in the header? |
-| H | G tail with the 1,568 audio bytes in `0x1C000–0x1C5FF` and `0x1C700–0x1C71F` scrambled with the plain 4 KB keystream instead | *(pending)* | If clean: this tape uses the "plain" variant in the audio window |
+| H | G tail with the 1,568 audio bytes in `0x1C000–0x1C5FF` and `0x1C700–0x1C71F` scrambled with the plain 4 KB keystream | *(superseded, no need to flash)* | The recovered keystream shows the wrong audio bytes are at `0x1C720–0x1C777` instead, which H doesn't touch |
+| U *(pending)* | Test G again (safe layout), built with the **recovered keystream**: differs from G in exactly the 39 audio bytes at `0x1C720–0x1C777` | | Expected: no audio glitch at ~15.5 s |
+| V *(pending)* | Same clip, **compact layout** (factory-style, `RES.BIN` right after the MP3 at `0x32200`), quality 90 | | Expected: plays fully. If so, the windows and `0xB0000–0xE0FFF` are usable and compact becomes the default |
 
 ---
 
 ## 10. The app: Minibrands Real TV Flasher
 
-**Current version: 1.2.** A desktop app (Python) for **Windows and Linux** (SteamOS included) with three parts:
+**Current version: 1.3.** A desktop app (Python) for **Windows and Linux** (SteamOS included) with three parts:
 
 - **Player:** opens a tape dump or encoded image like a media player. Rotates frames upright, plays the
   MP3 in sync, marks frames that fail the strict JPEG check, can export to MP4.
 - **Encoder:** loads any video format (via ffmpeg), has a draggable in/out trimmer and crop/fit/stretch
-  options, fits quality to the tape, and builds the image with the safe layout in section 8.
+  options, fits quality to the tape, and builds the image with the **safe** (tested) or **compact**
+  (factory-style, more room) layout from section 8, using the recovered keystream.
   - **Length:** capped at **512 frames**, the TV's hard limit, and up to **102.4 s** overall.
   - **Frame rate: Auto** (default) keeps 10 fps up to 51.2 s and then lowers it just enough to fit:
     60 s → 8 fps, 80 s → 6 fps, 100 s → 5 fps. Manual 10–5 fps is also available. 5 fps is confirmed on the
@@ -497,6 +514,15 @@ Clip: a 30 s music video (300 frames). All tests on the same physical tape.
 - **Flasher:** detects the tape through the RP2040, optionally **backs up** first (two reads compared;
   can be **skipped** with a checkbox), writes, verifies, retries, and tells you to **try the other
   breakout** if anything fails.
+- **Back up a tape** (backup only, nothing written): reads the tape twice, checks the reads match, and
+  names the file after what's on it. Your own encodes are recognized by content and named after the
+  encoded file; factory tapes are named by their show code (`T1-011`) with a thumbnail and a box to type
+  the show's name, which is remembered in `tape names.json` so later backups of that show are named
+  automatically (`Saved by the Bell - backup 2026-12-07 0412.bin`).
+- **Files** live in a **`Tape Files`** folder next to the program (`encoded/`, `backups/`, `dumps/`,
+  `cache/`, `tape names.json`), or in your home folder if the program's folder can't be written.
+  Versions before 1.3 kept them in `~/Minibrands Real TV Flasher`; move anything you want to keep.
+- **About:** version and credits (section 18).
 
 Runs in **its own window**: pywebview with Edge WebView2 on Windows, and a bundled Qt WebEngine on Linux.
 `--browser` opens it in your web browser instead, and it falls back to that automatically if no window
@@ -505,12 +531,14 @@ toolkit works.
 **Builds:** one PyInstaller recipe (`minibrands.spec`) is used by `Build Windows exe.bat`, `build_linux.sh`
 and the GitHub Actions workflow (`.github/workflows/build.yml`). The workflow builds **Windows x64** (zip)
 and **Linux x64** (tar.gz, Ubuntu 22.04 base for wide compatibility) and creates a **draft release** with
-both attached, either from the Actions tab (**Run workflow**, with a version box, default 1.2) or by pushing a
+both attached, either from the Actions tab (**Run workflow**, with a version box, default 1.3) or by pushing a
 `v*` tag. The release text comes from `RELEASE_NOTES_v<version>.md`. The Linux build is trimmed to the Qt parts the web
 engine needs, but it's still ~240 MB compressed because it carries a whole Chromium engine. On Linux,
 flashing needs serial-port access (`uucp` group on SteamOS/Arch, `dialout` on Debian/Ubuntu), and the app
-says so if the port is refused. **Keep the repository private if it contains the keystore** (`data/keystore.npz`
-includes the collaborator's private work).
+says so if the port is refused. The app ships `data/keystream_tables.bin` (mmoye9's tables) instead of the old
+per-byte keystore, which included a collaborator's private work and is no longer needed. mmoye9's package
+doesn't choose a license and asks to agree on licensing and credit before public redistribution, so
+**check with mmoye9 before publishing a release that includes the tables.**
 
 ---
 
@@ -571,15 +599,17 @@ These ate a lot of time, so they're listed here to save the next person:
 - ❌ "The signals are on D+/D-/SBU." On rev A they are on the A5, A9 and B5 contacts.
 - ❌ "Sealed tapes don't make contact." The failures were **upside-down insertion** and **a different pinout**.
 - ❌ "It's the jl-misctools ENC cipher with some chip key." Every key and variant tested: no match.
-- ❌ "Each tape has its own key." ~98% of the keystream is identical on every tape…
-- ❌ …but also ❌ "**The keystream is the same on every tape everywhere.**" It isn't, in the windows and
-  in `0xB0000–0xE0FFF` (section 6.6).
+- ❌ "Each tape has its own key." The keystream is identical on every tape and both board revisions.
+- ❌ "**In some areas the keystream varies from tape to tape.**" Believed for a day; wrong. The old keystore
+  was wrong there (section 6.6 correction).
+- ❌ "If other tapes' frames decode strictly over a byte, its key is right." A strict JPEG check can pass
+  slightly wrong bytes; use many independent frames, or better, a model that explains all of them.
 - ❌ "The dumps have read errors." Two dumps of the same tape are byte-identical.
 - ❌ "The TV follows the FAT chain." It reads each file as one solid run.
 - ❌ "The TV uses the frame table's offsets." It reads frames back to back by size.
 - ❌ "The title number sets the playback length." It doesn't.
-- ❌ "The early stops come from uncertain key bytes in general." Every frame of the failing tests sat on
-  bytes verified by ≥ 2 perfect factory frames. The stops came from the **tape-specific areas**.
+- ❌ "The early stops come from uncertain key bytes in general." They came from the specific places
+  where the old keystore was wrong: the windows and `0xB0000–0xE0FFF`.
 - ❌ "Our JPEGs are malformed." Their structure matches the factory frames, and data rates are lower than
   factory tapes.
 - ❌ Hand-built keystreams guessed sector by sector (stalled around 95%).
@@ -588,14 +618,17 @@ These ate a lot of time, so they're listed here to save the next person:
 
 ## 14. Open questions / next steps
 
-- [ ] **Audio glitch at ~15.2 s** (window `0x1C000`): test H tries the other key variant there.
-- [ ] Find the rule that decides each tape's variant in the windows and in `0xB0000–0xE0FFF`. If it
-      becomes predictable, `RES.BIN` can use the whole chip again (≈ +0.6 MB, higher quality).
+- [ ] **Audio glitch at ~15.5 s**: explained by 39 wrong key bytes in the old keystore; test U checks the fix.
+- [ ] **Compact layout on hardware** (test V). If it plays, make it the default.
+- [x] ~~Find the rule for the windows and `0xB0000–0xE0FFF`~~: solved by mmoye9's recovered keystream.
 - [ ] Explain the low linear complexity of bit 0 of the keystream (section 6.1); it may lead to the
       generator.
 - [ ] Confirm the rev B JEDEC ID (expected `C2 23 15`) and document the rev B pinout (section 2.4).
 - [ ] Decide between "tail" and "seg" filler for good (tail is the current default and is proven).
-- [ ] Optional shortcut: dump the TV firmware through the DM/DP pads with jl-uboot-tool.
+- [ ] Optional: dump the TV firmware through the DM/DP pads with jl-uboot-tool. **Not possible through the
+      TV's tape socket:** that socket only carries the SoC's SPI *master* lines to the tape (the SoC drives
+      CS/CLK and powers the tape), while the firmware sits inside the JieLi chip. A breakout on the TV side
+      could only *watch* the TV reading a tape (bus sniffing), not read the firmware.
 - [ ] Clips shorter than ~15 s avoid the audio window completely; consider offering that as an option.
 - [x] Long clips past 35 s play (test K, 40 s).
 - [x] Frame limit found: **512 frames** (tests Q/R).
@@ -619,12 +652,12 @@ minibrands-real-tv-flasher/
 │   ├── app.py
 │   ├── core/                 tapefmt.py, media.py, flasher.py, tapefw.py
 │   ├── web/                  UI (index.html, app.js, style.css, icon)
-│   ├── data/                 keystore.npz  ← private, don't publish
+│   ├── data/                 keystream_tables.bin  (mmoye9; check licensing before publishing)
 │   ├── requirements.txt
 │   ├── minibrands.spec       PyInstaller recipe shared by every build
 │   ├── Build Windows exe.bat
 │   ├── build_linux.sh
-│   └── RELEASE_NOTES_v1.2.md
+│   └── RELEASE_NOTES_v1.3.md
 ├── tools/
 │   ├── tape_tool.py          PC-side reader/writer
 │   └── tapefw.py             RP2040 MicroPython 2-wire SPI firmware (sent at runtime)
@@ -681,6 +714,18 @@ Breakout boards - <https://a.co/d/0dZuDpC0>
 The tape contents (audio, video, characters, show clips) are copyrighted by MGA Entertainment and the
 respective rights holders. Publish the **tools, documentation and findings**, but **not** dumps or
 decoded media. The 4 KB base keystream is a hardware/format fact, not media, and is fine to include.
-The full keystore builds on a collaborator's private work: **don't publish it** without their OK.
+The old per-byte keystore builds on a collaborator's private work: **don't publish it**. The recovered
+keystream tables are mmoye9's work: agree licensing and credit with them before public redistribution.
 Reverse engineering for interoperability and personal use is the intent here. Check the rules where
 you live if you plan to distribute anything beyond tools and documentation.
+
+---
+
+## 18. Credits
+
+- **section9agent**: project lead: hardware reverse engineering, the no-solder reader, tape dumps, every
+  hardware test, and the Minibrands Real TV Flasher app.
+- **External_Green6645**: research and collaboration on the tapes and their scrambling.
+- **mmoye9**: the fully recovered keystream (17-table model, "Real TV research handoff v0.2") that decodes
+  every factory frame and makes the compact layout possible.
+- Built with help from Claude (Anthropic).

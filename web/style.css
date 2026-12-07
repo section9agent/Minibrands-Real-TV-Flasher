@@ -119,3 +119,11 @@ video{width:100%;display:block;max-height:360px;background:#000}
 @media (max-width:760px){.tv,.transport,.strip{width:100%}.tv{height:auto;aspect-ratio:5/4}}
 
 .logo .ver { font-size: 0.55em; opacity: 0.6; letter-spacing: 0.1em; margin-left: 6px; }
+
+.about-box{max-width:560px}
+.about-box h4{margin:14px 0 6px;font:600 13px Orbitron,sans-serif;letter-spacing:.08em;color:var(--cyan);text-transform:uppercase}
+.about-box .ver{font-size:.6em;opacity:.6;margin-left:4px}
+.credits{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.credits li{display:grid;gap:2px;padding:8px 10px;border:1px solid var(--line);border-radius:10px;background:rgba(62,232,255,.04)}
+.credits b{color:var(--pink)}
+.credits span{font-size:13px;opacity:.85}

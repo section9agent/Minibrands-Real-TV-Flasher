@@ -5,8 +5,9 @@ Run:  python app.py             (opens its own window; needs pywebview)
 """
 from __future__ import annotations
 
-APP_VERSION = "1.2"
+APP_VERSION = "1.3"
 
+import base64
 import io
 import json
 import mimetypes
@@ -29,12 +30,35 @@ sys.path.insert(0, str(ROOT))
 from core import tapefmt as tf, media, flasher  # noqa: E402
 
 PORT = int(os.environ.get("TAPEDECK_PORT", "8765"))
-WORK = Path(os.environ.get("TAPEDECK_HOME", Path.home() / "Minibrands Real TV Flasher"))
+APP_DIR = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else ROOT
+OLD_HOME = Path.home() / "Minibrands Real TV Flasher"          # where versions before 1.3 kept files
+
+
+def _pick_workspace() -> Path:
+    """Files live in a 'Tape Files' folder next to the program; if that folder can't be written
+    (e.g. the app sits in a read-only place), fall back to the home folder."""
+    if os.environ.get("TAPEDECK_HOME"):
+        return Path(os.environ["TAPEDECK_HOME"])
+    for cand in (APP_DIR / "Tape Files", OLD_HOME):
+        try:
+            cand.mkdir(parents=True, exist_ok=True)
+            probe = cand / ".write_test"
+            probe.write_bytes(b"ok"); probe.unlink()
+            return cand
+        except OSError:
+            continue
+    return OLD_HOME
+
+
+WORK = _pick_workspace()
 for sub in ("encoded", "dumps", "backups", "cache"):
     (WORK / sub).mkdir(parents=True, exist_ok=True)
+NAMES = WORK / "tape names.json"                                 # T1-code -> show name, learned from backups
 PINS = WORK / "tape_pins.json"
 
-KS = tf.Keystore()
+KS_SAFE = tf.Keystore("safe")          # hardware-tested placement (test G)
+KS_COMPACT = tf.Keystore("compact")    # factory-style placement, whole chip
+KS = KS_SAFE                           # same key in both; used for decoding
 LOCK = threading.Lock()
 JOBS: dict[str, dict] = {}
 STATE = dict(player=None, player_path=None, frames_cache={}, encoder=None, flash_lock=threading.Lock())
@@ -202,7 +226,7 @@ def encoder_load(progress, path):
     return dict(src=path, name=Path(path).name, preview="/media/preview", **info)
 
 
-def encoder_estimate(start, dur, fit, fps=tf.FPS):
+def encoder_estimate(start, dur, fit, fps=tf.FPS, layout="safe"):
     e = STATE["encoder"]
     if not e:
         raise tf.TapeError("Load a video first.")
@@ -212,7 +236,10 @@ def encoder_estimate(start, dur, fit, fps=tf.FPS):
         t = start + (k + 0.5) * dur / n
         sample += media.extract_frames(e["src"], t, 0.1, fit)[:1]
     avg = sum(len(media.jpeg_frame(f, 90)) for f in sample) / max(1, len(sample))
-    video = int((tf.MAX_SECTORS * tf.SECTOR - tf.RES_FLOOR) * 0.93)   # video space after the bad zone, minus filler
+    if layout == "compact":     # whole chip after the audio (~6 KB/s of MP3 comes out of the same space)
+        video = int((tf.MAX_SECTORS - tf.DATA_SECTOR - 1) * tf.SECTOR - 6000 * min(dur, tf.LONG_MAX_SECONDS) - 4096)
+    else:                       # video space after the bad zone, minus filler
+        video = int((tf.MAX_SECTORS * tf.SECTOR - tf.RES_FLOOR) * 0.93)
     limit = min(tf.LONG_MAX_SECONDS, tf.MAX_FRAMES / fps)
     mx = min(video / (avg * fps + 8 * fps), limit)                 # seconds at quality 90
     q_at = {}
@@ -235,6 +262,9 @@ def encoder_encode(progress, opts):
     fps = tf.auto_fps(dur) if f == "auto" else int(f)
     if fps not in tf.FPS_CHOICES:
         fps = tf.FPS
+    layout = "compact" if opts.get("layout") == "compact" else "safe"
+    ks = KS_COMPACT if layout == "compact" else KS_SAFE
+    tf.LAYOUT = layout
     limit = min(tf.LONG_MAX_SECONDS, tf.MAX_FRAMES / fps)
     if dur > limit + 0.01:
         raise tf.TapeError(f"At {fps} fps a tape holds at most {limit:.0f} s (the TV accepts up to {tf.MAX_FRAMES} frames). "
@@ -246,7 +276,7 @@ def encoder_encode(progress, opts):
     if not frames:
         raise media.MediaError("No frames came out of that part of the video.")
     progress(0.45, "Fitting picture quality to the tape")
-    best = media.fit_quality(frames, len(mp3), progress=lambda f: progress(0.45 + 0.35 * f, "Fitting quality"), ks=KS,
+    best = media.fit_quality(frames, len(mp3), progress=lambda f: progress(0.45 + 0.35 * f, "Fitting quality"), ks=ks,
                              fps=fps, qmin=10 if dur > tf.MAX_SECONDS else 30)
     if not best:
         raise tf.TapeError("This clip is too long to fit on a tape even at low quality. Make it shorter.")
@@ -255,7 +285,7 @@ def encoder_encode(progress, opts):
     title = int(opts.get("title") or tf.DEFAULT_TITLE)
     if not 0 <= title <= 32:
         title = tf.DEFAULT_TITLE
-    img, lay = tf.build_image(mp3, jp, title, KS, srcs=frames, q0=q, fps=fps)
+    img, lay = tf.build_image(mp3, jp, title, ks, srcs=frames, q0=q, fps=fps)
     name = re.sub(r"[^A-Za-z0-9 _.-]", "", opts.get("name") or Path(e["src"]).stem).strip() or "clip"
     out = WORK / "encoded" / f"{name}.bin"
     i = 2
@@ -263,7 +293,7 @@ def encoder_encode(progress, opts):
         out = WORK / "encoded" / f"{name} {i}.bin"
         i += 1
     out.write_bytes(img)
-    return dict(path=str(out), name=out.name, quality=q, frames=len(jp), seconds=round(len(jp) / fps, 1), fps=fps, long=dur > tf.MAX_SECONDS,
+    return dict(path=str(out), name=out.name, quality=q, frames=len(jp), seconds=round(len(jp) / fps, 1), fps=fps, long=dur > tf.MAX_SECONDS, layout=layout,
                 risky=len(lay["risky_frames"]), squeezed=len(lay.get("squeezed", [])), max_frame=lay["max_frame"], used_kb=lay["used_bytes"] // 1024, free_kb=lay["free_bytes"] // 1024)
 
 
@@ -278,9 +308,76 @@ def flash_job(progress, path, port, make_backup=True):
         return flasher.flash(img, WORK / "backups", port or None, PINS, progress, make_backup)
 
 
+def _names() -> dict:
+    try:
+        return json.loads(NAMES.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def _safe_name(s: str) -> str:
+    s = re.sub(r"[^\w .\-]+", " ", s, flags=re.UNICODE)
+    return re.sub(r"\s+", " ", s).strip(" .")[:80] or "tape"
+
+
+def identify_tape(img: bytes) -> dict:
+    """What's on a tape image: our own encode (matched by content), or a factory title by its T1 code."""
+    info = dict(tag=None, name=None, known=False, custom=False, seconds=None, frames=None, thumb=None)
+    for f in sorted((WORK / "encoded").glob("*.bin")):
+        try:
+            if f.stat().st_size == len(img) and f.read_bytes() == img:
+                info.update(name=f.stem, known=True, custom=True)
+                break
+        except OSError:
+            pass
+    try:
+        d = tf.decode_dump(img, KS, check=False)
+        info.update(tag=d.tag, frames=len(d.frames), seconds=round(len(d.frames) / max(1, d.fps), 1))
+        if d.frames:
+            im = Image.open(io.BytesIO(d.frames[min(len(d.frames) - 1, len(d.frames) // 4)])).convert("RGB")
+            im = im.transpose(Image.Transpose.ROTATE_90).resize((240, 192))
+            buf = io.BytesIO(); im.save(buf, "JPEG", quality=85)
+            info["thumb"] = "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode()
+    except Exception:
+        pass
+    if not info["known"] and info["tag"] and info["tag"] in _names():
+        info.update(name=_names()[info["tag"]], known=True)
+    return info
+
+
 def backup_job(progress, out, port):
     with STATE["flash_lock"]:
-        return flasher.backup(Path(out), port or None, PINS, progress)
+        tmp = WORK / "backups" / time.strftime(".reading_%Y%m%d_%H%M%S.bin")
+        r = flasher.backup(tmp, port or None, PINS, progress)
+    img = tmp.read_bytes()
+    info = identify_tape(img)
+    base = info["name"] or (info["tag"] or "Unknown tape")
+    dest = Path(out) if out else WORK / "backups" / f"{_safe_name(base)} - backup {time.strftime('%Y-%m-%d %H%M')}.bin"
+    n = 2
+    while dest.exists():
+        dest = dest.with_name(f"{dest.stem} ({n}){dest.suffix}"); n += 1
+    tmp.replace(dest)
+    r.update(path=str(dest), **{k: v for k, v in info.items()})
+    return r
+
+
+def name_backup(path: str, tag: str | None, name: str) -> dict:
+    """Remember a show name for a T1 code and rename this backup to match."""
+    name = name.strip()
+    if not name:
+        raise tf.TapeError("Type a name first.")
+    if tag:
+        names = _names(); names[tag] = name
+        NAMES.write_text(json.dumps(names, indent=1, ensure_ascii=False), encoding="utf-8")
+    p = Path(path)
+    stamp = re.search(r"backup \d{4}-\d{2}-\d{2} \d{4}( \(\d+\))?$", p.stem)
+    new = p.with_name(f"{_safe_name(name)} - {stamp.group(0) if stamp else 'backup ' + time.strftime('%Y-%m-%d %H%M')}{p.suffix}")
+    if new != p:
+        n = 2
+        while new.exists():
+            new = new.with_name(f"{new.stem} ({n}){new.suffix}"); n += 1
+        p.rename(new)
+    return dict(path=str(new), name=name, tag=tag)
 
 
 def detect_job(progress, port):
@@ -414,7 +511,8 @@ class H(BaseHTTPRequestHandler):
                 f = body.get("fps") or "auto"
                 d_ = float(body["duration"])
                 return self._json(encoder_estimate(float(body["start"]), d_, body.get("fit", "crop"),
-                                                  tf.auto_fps(d_) if f == "auto" else int(f)))
+                                                  tf.auto_fps(d_) if f == "auto" else int(f),
+                                                  "compact" if body.get("layout") == "compact" else "safe"))
             if p == "/api/encoder/encode":
                 return self._json(dict(job=start_job(encoder_encode, body)))
             if p == "/api/flasher/detect":
@@ -425,8 +523,9 @@ class H(BaseHTTPRequestHandler):
                     return self._err("Image file not found.")
                 return self._json(dict(job=start_job(flash_job, path, body.get("port"), bool(body.get("backup", True)))))
             if p == "/api/flasher/backup":
-                out = body.get("path") or str(WORK / "dumps" / time.strftime("tape_%Y%m%d_%H%M%S.bin"))
-                return self._json(dict(job=start_job(backup_job, out, body.get("port"))))
+                return self._json(dict(job=start_job(backup_job, body.get("path") or None, body.get("port"))))
+            if p == "/api/backup/name":
+                return self._json(name_backup(body.get("path", ""), body.get("tag"), body.get("name", "")))
             if p == "/api/reveal":
                 path = Path(body.get("path", ""))
                 if os.name == "nt" and path.exists():
