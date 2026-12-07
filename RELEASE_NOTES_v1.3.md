@@ -6,7 +6,7 @@ A custom music video now plays all the way through on a real TV, and clips can r
 
 ## What's new in 1.3
 
-- **Fully recovered scrambling key** (thanks to **mmoye9**): every factory frame now decodes, so the Player
+- **Fully recovered scrambling key** (thanks to **RandomMan25XX**): every factory frame now decodes, so the Player
   shows factory tapes perfectly, and the ~15 s audio glitch on custom tapes should be gone.
 - **Two tape layouts:** **Safe** (the layout proven on a real TV) and **Compact** (factory-style, ~600 KB
   more room: a 30 s clip reaches top quality). Compact hasn't been tested on a TV yet.
@@ -96,8 +96,10 @@ back in:
 
 - **section9agent**: project lead, hardware, testing and the app
 - **External_Green6645**: hardware reverse engineering, tape dumping, research and collaboration
-- **mmoye9**: the fully recovered keystream
+- **RandomMan25XX**: the fully recovered keystream
 - Thanks also to the RetroVisionMini collaborator, whose keystore got custom video started.
+
+**AI disclaimer:** AI tools were used in this project: Claude (Anthropic) and ChatGPT (OpenAI) helped with research, code and documentation.
 
 ## Please
 
