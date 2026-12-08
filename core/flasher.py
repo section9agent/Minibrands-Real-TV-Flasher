@@ -197,6 +197,29 @@ def backup(out_path: Path, port=None, pins_file=None, progress=None):
         b.close()
 
 
+def read_for_play(port=None, pins_file=None, progress=None) -> tuple[str, bytes]:
+    """One checksummed pass over just the part of the tape in use (the FAT12 volume, from its boot sector),
+    padded with 0xFF to 2 MiB. Quicker than a full backup and enough to play the tape."""
+    b = Board(port, pins_file)
+    try:
+        b.start()
+        _p(progress, 0.0, "Looking for the tape")
+        jid = b.attach()
+        boot = b.read(0, 512)
+        total = int.from_bytes(boot[19:21], "little") * 512 if boot[510:512] == b"\x55\xaa" else SIZE
+        total = min(max(total, 0x6000), SIZE)
+        out = bytearray(boot)
+        step = 32768
+        while len(out) < total:
+            n = min(step, total - len(out))
+            out += b.read(len(out), n)
+            _p(progress, len(out) / total, f"Reading tape ({len(out) // 1024} of {total // 1024} KB)")
+        out += b"\xff" * (SIZE - len(out))
+        return jid, bytes(out)
+    finally:
+        b.close()
+
+
 def flash(image: bytes, backup_dir: Path, port=None, pins_file=None, progress=None, make_backup: bool = True):
     if len(image) != SIZE:
         raise FlashError("The image must be exactly 2 MiB.")

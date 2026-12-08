@@ -6,14 +6,14 @@ on:
       version:
         description: "Version for the draft release (tag v<version>, notes from RELEASE_NOTES_v<version>.md)"
         required: true
-        default: "1.3"
+        default: "1.4"
   push:
-    tags: ["v*"]              # pushing a tag like v1.3 does the same
+    tags: ["v*"]              # pushing a tag like v1.4 does the same
 
 permissions:
   contents: write             # needed to create the draft release
 
-# Where the app lives in the repository. "." = the repo root (requirements.txt, minibrands.spec and data/ at
+# Where the app lives in the repository. "." = the repo root (requirements.txt, miniverse.spec and data/ at
 # the top). If you keep it in a subfolder, e.g. "app", change BOTH lines below to that folder name.
 # (This workflow file itself must stay at .github/workflows/ in the repository root.)
 defaults:
@@ -64,38 +64,38 @@ jobs:
           fi
 
       - name: Build
-        run: python -m PyInstaller --noconfirm --clean minibrands.spec
+        run: python -m PyInstaller --noconfirm --clean miniverse.spec
 
       - name: Package (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
-        run: Compress-Archive -Path "dist/Minibrands Real TV Flasher" -DestinationPath "${{ github.workspace }}/Minibrands-Real-TV-Flasher-${{ matrix.name }}.zip"
+        run: Compress-Archive -Path "dist/Mini Verse Real TV Flasher" -DestinationPath "${{ github.workspace }}/Mini-Verse-Real-TV-Flasher-${{ matrix.name }}.zip"
 
       - name: Package (Linux)
         if: runner.os == 'Linux'
         run: |
-          chmod +x "dist/Minibrands Real TV Flasher/Minibrands Real TV Flasher"
-          tar -C dist -czf "${{ github.workspace }}/Minibrands-Real-TV-Flasher-${{ matrix.name }}.tar.gz" "Minibrands Real TV Flasher"
+          chmod +x "dist/Mini Verse Real TV Flasher/Mini Verse Real TV Flasher"
+          tar -C dist -czf "${{ github.workspace }}/Mini-Verse-Real-TV-Flasher-${{ matrix.name }}.tar.gz" "Mini Verse Real TV Flasher"
 
       - name: Smoke test (Linux, headless)
         if: runner.os == 'Linux'
         run: |
-          cd "dist/Minibrands Real TV Flasher"
-          TAPEDECK_HOME=/tmp/rtvhome TAPEDECK_PORT=8765 ./"Minibrands Real TV Flasher" --browser --no-browser &
+          cd "dist/Mini Verse Real TV Flasher"
+          TAPEDECK_HOME=/tmp/rtvhome TAPEDECK_PORT=8765 ./"Mini Verse Real TV Flasher" --browser --no-browser &
           sleep 6
           curl -sf http://127.0.0.1:8765/api/info
           kill %1
 
       - uses: actions/upload-artifact@v4
         with:
-          name: Minibrands-Real-TV-Flasher-${{ matrix.name }}
-          path: ${{ github.workspace }}/Minibrands-Real-TV-Flasher-${{ matrix.name }}.*
+          name: Mini-Verse-Real-TV-Flasher-${{ matrix.name }}
+          path: ${{ github.workspace }}/Mini-Verse-Real-TV-Flasher-${{ matrix.name }}.*
 
   release:
     needs: build
     runs-on: ubuntu-latest
     env:
-      # version: from the Run-workflow box, or from the pushed tag (v1.3 -> 1.3)
+      # version: from the Run-workflow box, or from the pushed tag (v1.4 -> 1.4)
       VERSION: ${{ github.event_name == 'workflow_dispatch' && inputs.version || github.ref_name }}
     steps:
       - name: Work out tag and notes file
@@ -113,14 +113,14 @@ jobs:
       - name: Fall back to a short description if there are no release notes for this version
         run: |
           f="src/${APP_DIR}/RELEASE_NOTES_v${{ steps.v.outputs.version }}.md"
-          if [ ! -f "$f" ]; then mkdir -p "$(dirname "$f")"; echo "Minibrands Real TV Flasher ${{ steps.v.outputs.version }}" > "$f"; fi
+          if [ ! -f "$f" ]; then mkdir -p "$(dirname "$f")"; echo "Mini Verse Real TV Flasher ${{ steps.v.outputs.version }}" > "$f"; fi
       - uses: softprops/action-gh-release@v2
         with:
           draft: true
           tag_name: ${{ steps.v.outputs.tag }}
           target_commitish: ${{ github.sha }}
-          name: Minibrands Real TV Flasher ${{ steps.v.outputs.version }}
+          name: Mini Verse Real TV Flasher ${{ steps.v.outputs.version }}
           body_path: src/${{ env.APP_DIR }}/RELEASE_NOTES_v${{ steps.v.outputs.version }}.md
           files: |
-            Minibrands-Real-TV-Flasher-windows-x64.zip
-            Minibrands-Real-TV-Flasher-linux-x64.tar.gz
+            Mini-Verse-Real-TV-Flasher-windows-x64.zip
+            Mini-Verse-Real-TV-Flasher-linux-x64.tar.gz

@@ -8,8 +8,8 @@
 html,body{margin:0;height:100%}
 body{background:var(--bg);color:var(--ink);font:15px/1.45 Inter,system-ui,Segoe UI,sans-serif;overflow-x:hidden}
 .sky{position:fixed;inset:0;background:radial-gradient(120% 70% at 50% 100%,#3b0f6e 0%,#140a3c 45%,var(--bg) 75%);z-index:-3}
-.sun{position:fixed;left:50%;bottom:28vh;width:42vh;height:42vh;transform:translateX(-50%);border-radius:50%;
-  background:linear-gradient(var(--sun1),var(--sun2) 70%);opacity:.18;z-index:-2;
+.logo-bg{position:fixed;left:50%;bottom:30vh;width:min(78vh,62vw);aspect-ratio:798/536;transform:translateX(-50%);z-index:-2;
+  background:url(bg_logo.png) center/contain no-repeat;opacity:.32;filter:drop-shadow(0 0 22px rgba(255,62,207,.45));
   -webkit-mask:repeating-linear-gradient(180deg,#000 0 14px,transparent 14px 20px);mask:repeating-linear-gradient(180deg,#000 0 14px,transparent 14px 20px)}
 .grid{position:fixed;left:-50%;right:-50%;bottom:-10vh;height:45vh;z-index:-1;
   background-image:linear-gradient(var(--line) 1px,transparent 1px),linear-gradient(90deg,var(--line) 1px,transparent 1px);
@@ -65,20 +65,22 @@ input:focus,select:focus{outline:none;border-color:var(--cyan)}
 
 /* TV */
 .tv-wrap{flex:0 0 auto}
-.tv{position:relative;width:640px;height:512px;border-radius:26px;padding:18px;
-  background:linear-gradient(145deg,#2b2357,#120d33);border:2px solid #4a3fa1;
-  box-shadow:0 0 0 6px #0c0926,0 0 40px rgba(62,232,255,.25),inset 0 0 30px rgba(0,0,0,.6)}
-#screen{width:100%;height:100%;border-radius:14px;background:#000;image-rendering:pixelated;display:block}
+/* the TV: themed artwork on top, the video plays behind its transparent screen hole */
+.tv{position:relative;width:820px;max-width:100%;aspect-ratio:1005/825}
+.tv::after{content:"";position:absolute;inset:0;background:url(tv.png) center/100% 100% no-repeat;pointer-events:none;z-index:2;
+  filter:drop-shadow(0 0 18px rgba(62,232,255,.28)) drop-shadow(0 0 2px rgba(255,62,207,.6))}
+.screen-box{position:absolute;left:24%;top:18.4%;width:41%;height:39.6%;background:#000;z-index:1;overflow:hidden}
+#screen{width:100%;height:100%;background:#000;image-rendering:pixelated;display:block}
 #screen.smooth{image-rendering:auto}
-.scan{position:absolute;inset:18px;border-radius:14px;pointer-events:none;
+.scan{position:absolute;inset:0;pointer-events:none;
   background:repeating-linear-gradient(180deg,rgba(0,0,0,.18) 0 2px,transparent 2px 4px),
              radial-gradient(120% 120% at 50% 50%,transparent 60%,rgba(0,0,0,.55))}
-.tv-empty{position:absolute;inset:0;display:grid;place-items:center;font:44px VT323,monospace;color:var(--cyan);
+.tv-empty{position:absolute;inset:0;display:grid;place-items:center;font:34px VT323,monospace;color:var(--cyan);
   text-shadow:0 0 12px var(--cyan);letter-spacing:6px;animation:blink 1.6s steps(2) infinite}
 @keyframes blink{50%{opacity:.35}}
-.transport{display:flex;gap:12px;align-items:center;margin-top:14px;width:640px}
+.transport{display:flex;gap:12px;align-items:center;margin-top:10px;width:820px;max-width:100%}
 .transport input[type=range]{flex:1;accent-color:var(--pink)}
-.strip{display:flex;height:10px;width:640px;margin-top:10px;border-radius:5px;overflow:hidden;background:#0b0828}
+.strip{display:flex;height:10px;width:820px;max-width:100%;margin-top:10px;border-radius:5px;overflow:hidden;background:#0b0828}
 .strip i{flex:1}.strip i.g{background:var(--blue)}.strip i.b{background:var(--pink)}
 .recent{display:flex;flex-direction:column;gap:4px;max-height:220px;overflow:auto;margin-top:6px}
 .recent button{text-align:left;background:none;border:1px solid transparent;color:var(--ink);padding:6px 8px;border-radius:8px;cursor:pointer;font-size:13px}
@@ -116,7 +118,7 @@ video{width:100%;display:block;max-height:360px;background:#000}
 .modal-box{background:#120a36;border:1px solid var(--pink);border-radius:16px;padding:20px 22px;max-width:460px;box-shadow:0 0 40px rgba(255,62,207,.35)}
 .modal-box h3{margin:0 0 8px;font:600 17px Orbitron,sans-serif;color:var(--pink)}
 [hidden]{display:none !important}
-@media (max-width:760px){.tv,.transport,.strip{width:100%}.tv{height:auto;aspect-ratio:5/4}}
+@media (max-width:860px){.tv,.transport,.strip{width:100%}}
 
 .logo .ver { font-size: 0.55em; opacity: 0.6; letter-spacing: 0.1em; margin-left: 6px; }
 

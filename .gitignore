@@ -1,0 +1,10 @@
+# build output
+build/
+dist/
+_saved_tape_files/
+__pycache__/
+*.pyc
+# your own files (encodes, backups, tape dumps): never commit these
+Tape Files/
+*.bin
+!data/*.bin

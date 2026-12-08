@@ -1,4 +1,4 @@
-"""Miniverse "Real TV" tape image format: parse, decode, build, encrypt.
+"""Mini Verse "Real TV" tape image format: parse, decode, build, encrypt.
 
 A tape is a 2 MiB SPI flash holding a FAT12 volume:
     /01/00.MP3   ID3 (32 B) + MPEG-1 Layer III, 48 kbps, 32 kHz, mono, 216-byte frames
@@ -151,7 +151,7 @@ def parse_layout(img: bytes) -> dict:
     if len(img) != SIZE:
         raise TapeError(f"a tape dump must be exactly 2 MiB (2,097,152 bytes); this file is {len(img):,} bytes")
     if img[0x1FE:0x200] != b"\x55\xaa" or img[3:11] != b"MSDOS5.0":
-        raise TapeError("this doesn't look like a Miniverse tape dump (no FAT12 boot sector)")
+        raise TapeError("this doesn't look like a Mini Verse tape dump (no FAT12 boot sector)")
     root = _dir_entries(img[SECTOR * (1 + FAT_SECTORS):DATA_ADDR])
     files = {}
     for e in root:
@@ -183,7 +183,7 @@ def read_file(img: bytes, ks: Keystore, runs) -> tuple[bytes, np.ndarray]:
 # ----------------------------------------------------------------------------------------- ANIM --------
 def parse_anim(res: bytes) -> dict:
     if res[:4] != b"ANIM":
-        raise TapeError("RES.BIN does not start with 'ANIM' (wrong key or not a Miniverse tape)")
+        raise TapeError("RES.BIN does not start with 'ANIM' (wrong key or not a Mini Verse tape)")
     f04, n, plen, f10, f14, title, f1c = struct.unpack_from("<IIIIIII", res, 4)
     if not 0 < n < 5000:
         raise TapeError(f"implausible frame count {n}")

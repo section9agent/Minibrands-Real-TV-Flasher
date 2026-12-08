@@ -1,7 +1,7 @@
 # tapefw.py - runs ON the RP2040-Zero (MicroPython). You don't copy this file to
 # the board yourself: tape_tool.py sends it over USB every time it connects.
 #
-# Talks to the Miniverse / Mini Brands VHS tape flash (MX25L1606E) in
+# Talks to the Mini Verse VHS tape flash (MX25L1606E) in
 # "2-wire" (half-duplex) mode: the tape only exposes ONE data line (the DO pad).
 # Inside the tape, the chip's DI pin is tied to that same line through R21 (100 ohm),
 # so commands go out on the DO line and data comes back on that same line.

@@ -1,28 +1,29 @@
-# Minibrands Real TV Flasher 1.3
+# Mini Verse Real TV Flasher 1.4
 
-Player, encoder and flasher for Miniverse / Mini Brands "Real TV" tapes. Put your own video on a sealed
+Player, encoder and flasher for Mini Verse "Real TV" tapes. Put your own video on a sealed
 tape, with no soldering.
 
 ## Get it
-- **Windows:** download `Minibrands-Real-TV-Flasher-windows-x64.zip` from Releases, unzip it, and run
-  `Minibrands Real TV Flasher.exe` inside. Keep the whole folder together.
-- **Linux / SteamOS:** download `Minibrands-Real-TV-Flasher-linux-x64.tar.gz`, then:
+- **Windows:** download `Mini-Verse-Real-TV-Flasher-windows-x64.zip` from Releases, unzip it, and run
+  `Mini Verse Real TV Flasher.exe` inside. Keep the whole folder together.
+- **Linux / SteamOS:** download `Mini-Verse-Real-TV-Flasher-linux-x64.tar.gz`, then:
   ```
-  tar -xzf Minibrands-Real-TV-Flasher-linux-x64.tar.gz
-  "./Minibrands Real TV Flasher/Minibrands Real TV Flasher"
+  tar -xzf Mini-Verse-Real-TV-Flasher-linux-x64.tar.gz
+  "./Mini Verse Real TV Flasher/Mini Verse Real TV Flasher"
   ```
   To use the flasher, your user needs access to the serial port (one time, then log out and back in):
   SteamOS / Arch: `sudo usermod -aG uucp $USER` · Ubuntu / Debian / Mint: `sudo usermod -aG dialout $USER`.
   On a Steam Deck, set a password first with `passwd` if you haven't.
 - **From source:** Python 3.10+, `pip install -r requirements.txt`, then `python app.py`
-  (Windows: double-click `Start Minibrands Real TV Flasher.bat`). `python app.py --browser` opens it in your
+  (Windows: double-click `Start Mini Verse Real TV Flasher.bat`). `python app.py --browser` opens it in your
   web browser instead of its own window.
 
 Your files are kept in a **`Tape Files`** folder next to the program: `encoded/`, `backups/`, `dumps/`
-(if that folder can't be written, the app uses `Minibrands Real TV Flasher` in your home folder instead).
+(if that folder can't be written, the app uses `Mini Verse Real TV Flasher` in your home folder instead).
 
 ## Sections
-- **Player:** open a tape dump or encoded image (`.bin`) and play it like a video, with audio. The strip under
+- **Player:** press **📼 Play tape** to read the tape in the reader (about 30 s) and play it, or open a tape
+  dump / encoded image (`.bin`) and play it like a video, with audio, on the retro TV. The strip under
   the screen shows clean frames in blue and damaged ones in pink; "Hide damaged frames" holds the last good
   frame instead. Export MP4 saves a normal video file.
 - **Encoder:** pick any video (anything ffmpeg reads). Drag the handles (or use *Set start/end here*) to choose
@@ -45,11 +46,15 @@ wired to both. Close Thonny (or anything else using the board) before flashing.
 ## Build it yourself
 - Windows: `Build Windows exe.bat`
 - Linux: `./build_linux.sh`
+
+Rebuilding is safe for your files: both scripts move the **Tape Files** folder next to the program aside while
+PyInstaller rebuilds the app folder, then put it back (also if the build fails). If a build was interrupted,
+the next run puts the saved folder back from `_saved_tape_files`.
 - GitHub: `.github/workflows/build.yml` builds both and creates a **draft release** when you press "Run workflow"
-  on the Actions tab (enter the version, default 1.3), or when you push a tag like `v1.3`. The release text
+  on the Actions tab (enter the version, default 1.4), or when you push a tag like `v1.4`. The release text
   comes from `RELEASE_NOTES_v<version>.md`; review the draft, then press Publish.
 
-All three use `minibrands.spec`.
+All three use `miniverse.spec`.
 
 ## Good to know
 - If the status chip says **"ffmpeg has no MP3 encoder"**, install a full ffmpeg and restart; the app prefers

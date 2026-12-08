@@ -140,6 +140,22 @@ const Player = (() => {
   }
   $("#p-browse").onclick = async () => { const p = await pickFile("dump", $("#p-path")); if (p) open(p).catch(() => {}); };
   $("#p-open").onclick = () => open($("#p-path").value.trim()).catch(() => {});
+  $("#p-tape").onclick = async () => {
+    const btn = $("#p-tape"), el = $("#p-tapejob");
+    btn.disabled = true;
+    try {
+      const port = ($("#f-port") && $("#f-port").value) || "";
+      const r = await runJob(api("/api/player/from_tape", { port }), el);
+      el.hidden = false; el.className = "result";
+      el.innerHTML = `Read <b>${esc(r.name || r.tag || "tape")}</b> · saved as ${esc(r.path)}`;
+      $("#p-path").value = r.path;
+      await open(r.path);
+      play();
+    } catch (e) {
+      el.hidden = false; el.className = "job err";
+      el.textContent = e.message + (/other breakout|not answering|find/i.test(e.message) ? "" : " If the tape isn't found, try the other breakout.");
+    } finally { btn.disabled = false; }
+  };
   $("#p-export").onclick = async () => {
     const out = await pickFile("save_mp4", { focus() {}, set value(v) {} }, (meta?.tag || "tape") + ".mp4");
     if (!out) return;

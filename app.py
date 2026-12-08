@@ -1,11 +1,11 @@
-"""Minibrands Real TV Flasher: player, encoder and flasher for Miniverse "Real TV" tapes.
+"""Mini Verse Real TV Flasher: player, encoder and flasher for Mini Verse "Real TV" tapes.
 
 Run:  python app.py             (opens its own window; needs pywebview)
       python app.py --browser   (old way: opens in your web browser)
 """
 from __future__ import annotations
 
-APP_VERSION = "1.3"
+APP_VERSION = "1.4"
 
 import base64
 import io
@@ -31,7 +31,8 @@ from core import tapefmt as tf, media, flasher  # noqa: E402
 
 PORT = int(os.environ.get("TAPEDECK_PORT", "8765"))
 APP_DIR = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else ROOT
-OLD_HOME = Path.home() / "Minibrands Real TV Flasher"          # where versions before 1.3 kept files
+OLD_HOME = Path.home() / "Minibrands Real TV Flasher"          # where versions before 1.3 kept files (not used; for reference)
+HOME_FALLBACK = Path.home() / "Mini Verse Real TV Flasher"     # used if the program's own folder can't be written
 
 
 def _pick_workspace() -> Path:
@@ -39,7 +40,7 @@ def _pick_workspace() -> Path:
     (e.g. the app sits in a read-only place), fall back to the home folder."""
     if os.environ.get("TAPEDECK_HOME"):
         return Path(os.environ["TAPEDECK_HOME"])
-    for cand in (APP_DIR / "Tape Files", OLD_HOME):
+    for cand in (APP_DIR / "Tape Files", HOME_FALLBACK):
         try:
             cand.mkdir(parents=True, exist_ok=True)
             probe = cand / ".write_test"
@@ -47,7 +48,7 @@ def _pick_workspace() -> Path:
             return cand
         except OSError:
             continue
-    return OLD_HOME
+    return HOME_FALLBACK
 
 
 WORK = _pick_workspace()
@@ -361,6 +362,21 @@ def backup_job(progress, out, port):
     return r
 
 
+def play_tape_job(progress, port):
+    """Read the tape in the reader (only the used part) and save it to dumps/ for the Player."""
+    with STATE["flash_lock"]:
+        jid, img = flasher.read_for_play(port or None, PINS, lambda f, l: progress(f * 0.95, l))
+    progress(0.97, "Identifying the tape")
+    info = identify_tape(img)
+    base = info["name"] or info["tag"] or "Tape"
+    dest = WORK / "dumps" / f"{_safe_name(base)} - read {time.strftime('%Y-%m-%d %H%M')}.bin"
+    n = 2
+    while dest.exists():
+        dest = dest.with_name(f"{dest.stem} ({n}){dest.suffix}"); n += 1
+    dest.write_bytes(img)
+    return dict(path=str(dest), chip=jid, **{k: v for k, v in info.items() if k != "thumb"})
+
+
 def name_backup(path: str, tag: str | None, name: str) -> dict:
     """Remember a show name for a T1 code and rename this backup to match."""
     name = name.strip()
@@ -524,6 +540,8 @@ class H(BaseHTTPRequestHandler):
                 return self._json(dict(job=start_job(flash_job, path, body.get("port"), bool(body.get("backup", True)))))
             if p == "/api/flasher/backup":
                 return self._json(dict(job=start_job(backup_job, body.get("path") or None, body.get("port"))))
+            if p == "/api/player/from_tape":
+                return self._json(dict(job=start_job(play_tape_job, body.get("port"))))
             if p == "/api/backup/name":
                 return self._json(name_backup(body.get("path", ""), body.get("tag"), body.get("name", "")))
             if p == "/api/reveal":
@@ -574,7 +592,7 @@ def main():
     srv = _server(PORT if browser else 0)
     url = f"http://127.0.0.1:{srv.server_address[1]}/"
     if browser:
-        print(f"Minibrands Real TV Flasher running at {url}  (workspace: {WORK})\nClose this window to quit.")
+        print(f"Mini Verse Real TV Flasher running at {url}  (workspace: {WORK})\nClose this window to quit.")
         if "--no-browser" not in sys.argv:
             threading.Timer(0.8, lambda: webbrowser.open(url)).start()
         try:
@@ -584,7 +602,7 @@ def main():
         return
     global WINDOW
     threading.Thread(target=srv.serve_forever, daemon=True).start()
-    WINDOW = webview.create_window(f"Minibrands Real TV Flasher {APP_VERSION}", url, width=1280, height=860, min_size=(980, 680),
+    WINDOW = webview.create_window(f"Mini Verse Real TV Flasher {APP_VERSION}", url, width=1280, height=860, min_size=(980, 680),
                                    background_color="#0d0221")
     gui = "qt" if sys.platform.startswith("linux") and getattr(sys, "frozen", False) else None
     if gui == "qt" and hasattr(os, "geteuid") and os.geteuid() == 0:   # Chromium refuses its sandbox as root
