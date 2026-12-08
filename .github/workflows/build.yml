@@ -6,9 +6,9 @@ on:
       version:
         description: "Version for the draft release (tag v<version>, notes from RELEASE_NOTES_v<version>.md)"
         required: true
-        default: "1.4"
+        default: "1.5"
   push:
-    tags: ["v*"]              # pushing a tag like v1.4 does the same
+    tags: ["v*"]              # pushing a tag like v1.5 does the same
 
 permissions:
   contents: write             # needed to create the draft release
@@ -95,7 +95,7 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     env:
-      # version: from the Run-workflow box, or from the pushed tag (v1.4 -> 1.4)
+      # version: from the Run-workflow box, or from the pushed tag (v1.5 -> 1.5)
       VERSION: ${{ github.event_name == 'workflow_dispatch' && inputs.version || github.ref_name }}
     steps:
       - name: Work out tag and notes file

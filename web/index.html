@@ -12,7 +12,7 @@
 <div class="sky"></div><div class="logo-bg"></div><div class="grid"></div>
 
 <header>
-  <div class="logo">MINI VERSE REAL TV <span>FLASHER</span> <small class="ver">v1.4</small></div>
+  <div class="logo">MINI VERSE REAL TV <span>FLASHER</span> <small class="ver">v1.5</small></div>
   <nav>
     <button class="tab active" data-tab="player">▶ Player</button>
     <button class="tab" data-tab="encoder">◉ Encoder</button>
@@ -86,9 +86,20 @@
     <div class="card step" id="e-trim" hidden>
       <h3><b>2</b> Trim it to fit the tape</h3>
       <div class="cols">
-        <div class="vid-wrap">
-          <video id="e-video" preload="auto" playsinline></video>
-          <div id="e-frame" class="frame-guide"></div>
+        <div class="prev-col">
+          <div class="row tight view-switch">
+            <button class="chip-btn on" id="e-view-tape" title="Exactly what will be encoded: 160×128, your framing, frame rate and (approximately) the picture quality">📺 Tape view</button>
+            <button class="chip-btn" id="e-view-orig" title="The source video as it is">🎞️ Original</button>
+            <label class="check small" id="e-jpeg-wrap" title="Applies JPEG compression at the quality the encoder expects to use (approximate)"><input type="checkbox" id="e-jpeg" checked> Show compression</label>
+          </div>
+          <div class="tv small" id="e-tv">
+            <div class="screen-box"><canvas id="e-tape" width="160" height="128"></canvas><div class="scan"></div></div>
+          </div>
+          <div class="vid-wrap" id="e-orig" hidden>
+            <video id="e-video" preload="auto" playsinline></video>
+            <div id="e-frame" class="frame-guide"></div>
+          </div>
+          <div class="dim tiny" id="e-tapeinfo"></div>
         </div>
         <div class="side">
           <dl class="kv">
@@ -102,6 +113,13 @@
             <label><input type="radio" name="fit" value="crop" checked> Fill (crop)</label>
             <label><input type="radio" name="fit" value="fit"> Fit (bars)</label>
             <label><input type="radio" name="fit" value="stretch"> Stretch</label>
+          </div>
+          <div class="row tight">
+            <label class="lbl" title="Fades the picture to black and the sound to silence over the last seconds of the clip">Fade out at the end
+              <select id="e-fade">
+                <option value="0">Off</option><option value="1">1 second</option>
+                <option value="2" selected>2 seconds</option><option value="3">3 seconds</option>
+              </select></label>
           </div>
           <div class="row tight">
             <label class="lbl" title="The TV holds at most 512 frames per tape. Auto keeps 10 fps (like factory tapes) up to 51.2 s and lowers the frame rate just enough for longer clips (down to 5 fps = 102.4 s).">Frame rate
@@ -210,7 +228,7 @@
 
 <div id="about" class="modal" hidden>
   <div class="modal-box about-box">
-    <h3>Mini Verse Real TV Flasher <span class="ver" id="about-ver">v1.4</span></h3>
+    <h3>Mini Verse Real TV Flasher <span class="ver" id="about-ver">v1.5</span></h3>
     <p>Put your own video on Mini Verse "Real TV" tapes. Play, encode, back up and flash, with no soldering.</p>
     <h4>Made possible by</h4>
     <ul class="credits">

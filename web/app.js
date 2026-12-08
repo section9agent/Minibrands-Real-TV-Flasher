@@ -219,8 +219,8 @@ const Encoder = (() => {
     Object.assign(g.style, { display: "block", left: `${ox + (vw - bw) / 2}px`, top: `${oy + (vh - bh) / 2}px`, width: `${bw}px`, height: `${bh}px` });
   }
   window.addEventListener("resize", guide);
-  $$("input[name=fit]").forEach((r) => (r.onchange = () => { guide(); estimate(); }));
-  $("#e-fps").onchange = () => estimate();
+  $$("input[name=fit]").forEach((r) => (r.onchange = () => { guide(); estimate(); drawTape(true); }));
+  $("#e-fps").onchange = () => { estimate(); drawTape(true); };
   $$("input[name=layout]").forEach((r) => (r.onchange = () => estimate()));
 
   async function estimate() {
@@ -232,6 +232,7 @@ const Encoder = (() => {
       maxQ90 = r.max_seconds_q90; LIMIT = autoFps() ? MAXF / 5 : (r.limit || LIMIT); FACTORY = r.factory_max || FACTORY; qAt = r.seconds_at_q || {};
     } catch (e) {}
     layout();
+    drawTape(true);
   }
 
   async function load(path) {
@@ -267,11 +268,83 @@ const Encoder = (() => {
   tl.onpointerup = () => { if (drag === "in" || drag === "out") estimate(); drag = null; };
 
   v.ontimeupdate = () => {
+    { const f = +$("#e-fade").value, t = v.currentTime; v.volume = (!f || t <= tout - f || t > tout) ? 1 : Math.max(0, (tout - t) / f); }
     $("#e-head").style.left = t2p(v.currentTime);
     $("#e-now").textContent = fmt(v.currentTime);
     if (looping && v.currentTime >= tout) { v.currentTime = tin; }
   };
-  v.onloadedmetadata = guide;
+  v.onloadedmetadata = () => { guide(); drawTape(true); };
+
+  // ---- tape view: draw the clip exactly as it will be encoded (160x128, framing, frame rate, ~quality)
+  const tc = $("#e-tape"), tctx = tc.getContext("2d");
+  const work = document.createElement("canvas"); work.width = 160; work.height = 128;
+  const wctx = work.getContext("2d");
+  let tapeView = true, lastIdx = -1, busy = false, pending = false;
+  function estQ() {
+    const len = Math.max(1, tout - tin);
+    if (len <= maxQ90 * 1.02) return 90;
+    const qs = Object.keys(qAt).map(Number).sort((a, b) => b - a);
+    return qs.find((k) => len <= qAt[k] * 1.02) || 12;
+  }
+  function fadeLevel() {            // 1 = full picture/volume, 0 = black/silent (fade-out at the clip's end)
+    const f = +$("#e-fade").value, t = Math.floor(v.currentTime * fps() + 1e-6) / fps();
+    if (!f || t <= tout - f || t > tout) return 1;     // only inside the clip's last f seconds
+    return Math.max(0, (tout - t) / f);
+  }
+  function frameRect() {            // same maths as the encoder's ffmpeg filters
+    const vw = v.videoWidth, vh = v.videoHeight, mode = fit();
+    if (mode === "stretch") return { sx: 0, sy: 0, sw: vw, sh: vh, dx: 0, dy: 0, dw: 160, dh: 128 };
+    if (mode === "fit") {
+      const s = Math.min(160 / vw, 128 / vh), dw = Math.round(vw * s), dh = Math.round(vh * s);
+      return { sx: 0, sy: 0, sw: vw, sh: vh, dx: Math.floor((160 - dw) / 2), dy: Math.floor((128 - dh) / 2), dw, dh };
+    }
+    const s = Math.max(160 / vw, 128 / vh), sw = 160 / s, sh = 128 / s;   // fill: cover, then crop the middle
+    return { sx: (vw - sw) / 2, sy: (vh - sh) / 2, sw, sh, dx: 0, dy: 0, dw: 160, dh: 128 };
+  }
+  async function drawTape(force) {
+    if (!tapeView || !v.videoWidth) return;
+    const idx = Math.floor(v.currentTime * fps() + 1e-6);
+    if (!force && idx === lastIdx) return;
+    if (busy) { pending = true; return; }
+    busy = true; lastIdx = idx;
+    try {
+      const r = frameRect();
+      wctx.fillStyle = "#000"; wctx.fillRect(0, 0, 160, 128);
+      wctx.imageSmoothingEnabled = true; wctx.imageSmoothingQuality = "high";
+      wctx.drawImage(v, r.sx, r.sy, r.sw, r.sh, r.dx, r.dy, r.dw, r.dh);
+      const fo = fadeLevel();
+      if (fo < 1) { wctx.fillStyle = `rgba(0,0,0,${1 - fo})`; wctx.fillRect(0, 0, 160, 128); }
+      if ($("#e-jpeg").checked) {
+        const blob = await new Promise((res) => work.toBlob(res, "image/jpeg", estQ() / 100));
+        const bmp = await createImageBitmap(blob);
+        tctx.drawImage(bmp, 0, 0); bmp.close && bmp.close();
+      } else tctx.drawImage(work, 0, 0);
+    } catch (e) { /* frame not ready yet */ }
+    busy = false;
+    if (pending) { pending = false; drawTape(true); }
+    tapeInfo();
+  }
+  function tapeInfo() {
+    const names = { crop: "Fill (cropped)", fit: "Fit (black bars)", stretch: "Stretch" };
+    $("#e-tapeinfo").textContent = tapeView
+      ? `What gets encoded: 160×128 · ${names[fit()]} · ${fps()} fps${+$("#e-fade").value ? ` · ${$("#e-fade").value} s fade-out` : ""}${$("#e-jpeg").checked ? ` · quality about ${estQ()} (approximate)` : ""}`
+      : "Original video. The dashed box shows what Fill keeps.";
+  }
+  function tick() { drawTape(false); (v.requestVideoFrameCallback ? v.requestVideoFrameCallback(tick) : requestAnimationFrame(tick)); }
+  if (v.requestVideoFrameCallback) v.requestVideoFrameCallback(tick); else requestAnimationFrame(tick);
+  v.addEventListener("seeked", () => drawTape(true));
+  v.addEventListener("loadeddata", () => drawTape(true));
+  function setView(tape) {
+    tapeView = tape;
+    $("#e-view-tape").classList.toggle("on", tape); $("#e-view-orig").classList.toggle("on", !tape);
+    $("#e-tv").hidden = !tape; $("#e-orig").hidden = tape; $("#e-jpeg-wrap").hidden = !tape;
+    if (tape) drawTape(true); else requestAnimationFrame(() => requestAnimationFrame(guide));
+    tapeInfo();
+  }
+  $("#e-view-tape").onclick = () => setView(true);
+  $("#e-view-orig").onclick = () => setView(false);
+  $("#e-jpeg").onchange = () => drawTape(true);
+  $("#e-fade").onchange = () => drawTape(true);
   v.onplay = () => ($("#e-play").textContent = "❚❚");
   v.onpause = () => ($("#e-play").textContent = "▶");
   $("#e-play").onclick = () => { looping = false; v.paused ? v.play() : v.pause(); };
@@ -284,7 +357,7 @@ const Encoder = (() => {
     v.pause();
     $("#e-result").hidden = true;
     if (tout - tin > LIMIT + 0.01) { const el = $("#e-job2"); el.hidden = false; el.className = "job err"; el.textContent = `At ${fps()} fps a tape holds at most ${LIMIT} seconds. Drag the end handle in${!autoFps() && fps() > 5 ? " or pick Auto / a lower frame rate" : ""}.`; return; }
-    const body = { start: tin, duration: tout - tin, fit: fit(), fps: fps(), layout: $("input[name=layout]:checked").value, normalize: $("#e-norm").checked,
+    const body = { start: tin, duration: tout - tin, fit: fit(), fps: fps(), fade_out: +$("#e-fade").value, layout: $("input[name=layout]:checked").value, normalize: $("#e-norm").checked,
                    title: +$("#e-title").value || 21, name: $("#e-name").value };
     $("#e-encode").disabled = true;
     try {

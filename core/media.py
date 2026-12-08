@@ -73,20 +73,22 @@ def make_preview(src: str, dst: str, duration: float, progress=None):
          progress, duration)
 
 
-def _vf(fit: str, fps: int = tf.FPS) -> str:
+def _vf(fit: str, fps: int = tf.FPS, fade_out: float = 0.0, dur: float = 0.0) -> str:
     if fit == "fit":          # letterbox: whole picture, black bars
         s = "scale=160:128:force_original_aspect_ratio=decrease:flags=lanczos,pad=160:128:(ow-iw)/2:(oh-ih)/2"
     elif fit == "stretch":
         s = "scale=160:128:flags=lanczos"
     else:                     # crop: fill the screen
         s = "scale=160:128:force_original_aspect_ratio=increase:flags=lanczos,crop=160:128"
-    return f"fps={fps},{s},setsar=1"
+    fade = f",fade=t=out:st={max(0.0, dur - fade_out):.3f}:d={fade_out:.3f}" if fade_out > 0 and dur > 0 else ""
+    return f"fps={fps},{s},setsar=1{fade}"
 
 
-def extract_frames(src: str, start: float, dur: float, fit: str, progress=None, fps: int = tf.FPS) -> list[Image.Image]:
+def extract_frames(src: str, start: float, dur: float, fit: str, progress=None, fps: int = tf.FPS,
+                   fade_out: float = 0.0) -> list[Image.Image]:
     """Landscape 160x128 RGB frames at `fps` (factory: 10)."""
     with tempfile.TemporaryDirectory() as td:
-        _run(["-ss", f"{start:.3f}", "-t", f"{dur:.3f}", "-i", src, "-an", "-vf", _vf(fit, fps),
+        _run(["-ss", f"{start:.3f}", "-t", f"{dur:.3f}", "-i", src, "-an", "-vf", _vf(fit, fps, fade_out, dur),
               "-frames:v", str(int(round(dur * fps))), str(Path(td) / "f%05d.png")], progress, dur)
         files = sorted(Path(td).glob("f*.png"))
         return [Image.open(f).convert("RGB") for f in files]
@@ -116,10 +118,14 @@ def jpeg_frame(im: Image.Image, quality: int) -> bytes:
     return jp
 
 
-def encode_mp3(src: str, start: float, dur: float, normalize: bool, has_audio: bool) -> bytes:
-    """ID3 tag + MPEG-1 Layer III 48 kbps 32 kHz mono frames, headers exactly FF FB 38 C0."""
+def encode_mp3(src: str, start: float, dur: float, normalize: bool, has_audio: bool, fade_out: float = 0.0) -> bytes:
+    """ID3 tag + MPEG-1 Layer III 48 kbps 32 kHz mono frames, headers exactly FF FB 38 C0.
+    fade_out: seconds of fade to silence ending where the video ends."""
     af = ["loudnorm=I=-16:TP=-1.5:LRA=11"] if normalize else []
     adur = dur + 0.15          # factory audio always runs ~0.1 s past the last video frame
+    if fade_out > 0:
+        af += [f"afade=t=out:st={max(0.0, dur - fade_out):.3f}:d={fade_out:.3f}",
+               f"atrim=end={dur:.3f}"]          # silence after the video ends (apad fills the tail)
     af = af + [f"apad=whole_dur={adur:.3f}"]
     if has_audio:
         inp = ["-ss", f"{start:.3f}", "-t", f"{adur:.3f}", "-i", src, "-vn"]

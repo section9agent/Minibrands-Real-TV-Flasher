@@ -5,7 +5,7 @@ Run:  python app.py             (opens its own window; needs pywebview)
 """
 from __future__ import annotations
 
-APP_VERSION = "1.4"
+APP_VERSION = "1.5"
 
 import base64
 import io
@@ -271,9 +271,11 @@ def encoder_encode(progress, opts):
         raise tf.TapeError(f"At {fps} fps a tape holds at most {limit:.0f} s (the TV accepts up to {tf.MAX_FRAMES} frames). "
                            f"Shorten the selection{' or switch to 5 fps' if fps == 10 else ''}.")
     progress(0.02, "Encoding audio")
-    mp3 = media.encode_mp3(e["src"], start, dur, bool(opts.get("normalize", True)), e["info"]["has_audio"])
+    fade = max(0.0, min(float(opts.get("fade_out") or 0), dur / 2))
+    mp3 = media.encode_mp3(e["src"], start, dur, bool(opts.get("normalize", True)), e["info"]["has_audio"], fade)
     progress(0.10, "Grabbing frames")
-    frames = media.extract_frames(e["src"], start, dur, fit, lambda f: progress(0.10 + 0.3 * f, "Grabbing frames"), fps=fps)
+    frames = media.extract_frames(e["src"], start, dur, fit, lambda f: progress(0.10 + 0.3 * f, "Grabbing frames"), fps=fps,
+                                  fade_out=fade)
     if not frames:
         raise media.MediaError("No frames came out of that part of the video.")
     progress(0.45, "Fitting picture quality to the tape")

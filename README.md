@@ -1,4 +1,4 @@
-# Mini Verse Real TV Flasher 1.4
+# Mini Verse Real TV Flasher 1.5
 
 Player, encoder and flasher for Mini Verse "Real TV" tapes. Put your own video on a sealed
 tape, with no soldering.
@@ -27,7 +27,8 @@ Your files are kept in a **`Tape Files`** folder next to the program: `encoded/`
   the screen shows clean frames in blue and damaged ones in pink; "Hide damaged frames" holds the last good
   frame instead. Export MP4 saves a normal video file.
 - **Encoder:** pick any video (anything ffmpeg reads). Drag the handles (or use *Set start/end here*) to choose
-  the clip, choose Fill / Fit / Stretch and the frame rate, and press **Encode**. It picks the best picture
+  the clip, choose Fill / Fit / Stretch, the frame rate and an optional fade-out, and press **Encode**. The
+  **Tape view** preview shows exactly what will be encoded; **Original** shows the source video. It picks the best picture
   quality that fits. **Tape layout:** *Safe* is the layout proven on a real TV; *Compact* is factory-style
   with about 600 KB more room (higher quality), not yet tested on a TV.
   - Up to about 30 s looks like a factory tape (quality ~80).
@@ -51,7 +52,7 @@ Rebuilding is safe for your files: both scripts move the **Tape Files** folder n
 PyInstaller rebuilds the app folder, then put it back (also if the build fails). If a build was interrupted,
 the next run puts the saved folder back from `_saved_tape_files`.
 - GitHub: `.github/workflows/build.yml` builds both and creates a **draft release** when you press "Run workflow"
-  on the Actions tab (enter the version, default 1.4), or when you push a tag like `v1.4`. The release text
+  on the Actions tab (enter the version, default 1.5), or when you push a tag like `v1.5`. The release text
   comes from `RELEASE_NOTES_v<version>.md`; review the draft, then press Publish.
 
 All three use `miniverse.spec`.
