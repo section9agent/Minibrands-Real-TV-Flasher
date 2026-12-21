@@ -14,8 +14,8 @@ tape, with no soldering.
   To use the flasher, your user needs access to the serial port (one time, then log out and back in):
   SteamOS / Arch: `sudo usermod -aG uucp $USER` · Ubuntu / Debian / Mint: `sudo usermod -aG dialout $USER`.
   On a Steam Deck, set a password first with `passwd` if you haven't.
-- **Mac:** download `Mini-Verse-Real-TV-Flasher-macos-apple-silicon.dmg` (M1 and newer) or
-  `Mini-Verse-Real-TV-Flasher-macos-intel.dmg` (Intel Macs), open it and drag the app to Applications.
+- **Mac:** download `Mini-Verse-Real-TV-Flasher-macos-M-series-Apple-Silicon.dmg` (M-series Macs: M1, M2, M3, M4 and newer) or
+  `Mini-Verse-Real-TV-Flasher-macos-Intel-x86.dmg` (Intel x86 Macs, macOS 11 or newer), open it and drag the app to Applications.
   The first time, macOS blocks it because it isn't signed with a paid Apple certificate: try to open it once,
   then **System Settings → Privacy & Security → Open Anyway**. The RP2040 reader needs no driver on a Mac.
 - **From source:** Python 3.10+, `pip install -r requirements.txt`, then `python app.py`

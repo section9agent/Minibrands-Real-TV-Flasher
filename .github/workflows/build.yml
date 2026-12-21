@@ -33,9 +33,9 @@ jobs:
           - os: ubuntu-22.04    # older base = works on more Linux systems (SteamOS included)
             name: linux-x64
           - os: macos-15        # Apple Silicon (M1 and newer)
-            name: macos-apple-silicon
+            name: macos-M-series-Apple-Silicon
           - os: macos-15-intel  # Intel Macs (GitHub's last Intel runner, supported until Aug 2027)
-            name: macos-intel
+            name: macos-Intel-x86
     runs-on: ${{ matrix.os }}
     name: ${{ matrix.name }}
 
@@ -156,5 +156,5 @@ jobs:
           files: |
             Mini-Verse-Real-TV-Flasher-windows-x64.zip
             Mini-Verse-Real-TV-Flasher-linux-x64.tar.gz
-            Mini-Verse-Real-TV-Flasher-macos-apple-silicon.dmg
-            Mini-Verse-Real-TV-Flasher-macos-intel.dmg
+            Mini-Verse-Real-TV-Flasher-macos-M-series-Apple-Silicon.dmg
+            Mini-Verse-Real-TV-Flasher-macos-Intel-x86.dmg

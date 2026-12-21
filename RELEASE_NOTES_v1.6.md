@@ -61,8 +61,8 @@ A custom music video now plays all the way through on a real TV, and clips can r
 |---|---|---|
 | Windows 10 / 11 (64-bit) | `Mini-Verse-Real-TV-Flasher-windows-x64.zip` | Unzip, then run `Mini Verse Real TV Flasher.exe` inside the folder |
 | Linux / SteamOS (64-bit) | `Mini-Verse-Real-TV-Flasher-linux-x64.tar.gz` | `tar -xzf` it, then run `Mini Verse Real TV Flasher` inside the folder |
-| Mac with Apple Silicon (M1 and newer) | `Mini-Verse-Real-TV-Flasher-macos-apple-silicon.dmg` | Open it and drag the app to Applications |
-| Mac with an Intel chip | `Mini-Verse-Real-TV-Flasher-macos-intel.dmg` | Open it and drag the app to Applications |
+| Mac with an M-series chip (M1, M2, M3, M4 and newer) | `Mini-Verse-Real-TV-Flasher-macos-M-series-Apple-Silicon.dmg` | Open it and drag the app to Applications |
+| Mac with an Intel (x86) chip, macOS 11 or newer | `Mini-Verse-Real-TV-Flasher-macos-Intel-x86.dmg` | Open it and drag the app to Applications |
 
 Not sure which Mac you have? Apple menu → **About This Mac**: "Chip: Apple M…" means Apple Silicon,
 "Processor: … Intel" means Intel.
