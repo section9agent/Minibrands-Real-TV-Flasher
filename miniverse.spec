@@ -1,6 +1,7 @@
-# PyInstaller build recipe for Mini Verse Real TV Flasher (Windows and Linux).
+# PyInstaller build recipe for Mini Verse Real TV Flasher (Windows, Linux and macOS).
 #   pyinstaller --noconfirm --clean miniverse.spec
 # Result: dist/Mini Verse Real TV Flasher/  (keep the whole folder together)
+#         on macOS also dist/Mini Verse Real TV Flasher.app (built for the Mac it's built on: Apple Silicon or Intel)
 import sys
 from PyInstaller.utils.hooks import collect_all
 
@@ -41,5 +42,13 @@ if sys.platform.startswith("linux"):
 
 pyz = PYZ(a.pure)
 exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name=APP, console=False,
-          icon="web/icon.ico" if sys.platform == "win32" else None)
+          icon="web/icon.ico" if sys.platform == "win32" else "web/icon.icns" if sys.platform == "darwin" else None)
 coll = COLLECT(exe, a.binaries, a.datas, name=APP)
+
+if sys.platform == "darwin":
+    import re as _re
+    _v = _re.search(r'APP_VERSION = "([^"]+)"', open("app.py", encoding="utf-8").read()).group(1)
+    app = BUNDLE(coll, name=APP + ".app", icon="web/icon.icns", bundle_identifier="io.github.section9agent.miniverse-rtv-flasher",
+                 version=_v,
+                 info_plist={"CFBundleShortVersionString": _v, "CFBundleVersion": _v, "NSHighResolutionCapable": True,
+                             "LSMinimumSystemVersion": "11.0", "CFBundleDisplayName": APP})

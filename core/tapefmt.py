@@ -620,6 +620,18 @@ FPS_CHOICES = (10, 9, 8, 7, 6, 5)   # factory tapes are 10 fps; the TV honours t
 MAX_FRAMES = 512
 
 
+def plan_repeat(clip: float, repeat, fps_choice) -> tuple[int, int, int]:
+    """(repeats, fps, frames per pass) for a clip played `repeat` times ("max" = as many as the 512 frames allow).
+    Auto frame rate is chosen for the total length; with "max" it keeps the clip's own auto rate."""
+    if repeat == "max":
+        fps = auto_fps(clip) if fps_choice == "auto" else int(fps_choice)
+        per = max(1, int(round(clip * fps)))
+        return max(1, MAX_FRAMES // per), fps, per
+    n = max(1, int(repeat))
+    fps = auto_fps(clip * n) if fps_choice == "auto" else int(fps_choice)
+    return n, fps, max(1, int(round(clip * fps)))
+
+
 def auto_fps(seconds: float) -> int:
     """Smoothest frame rate (10 down to 5) that keeps a clip within the TV's 512 frames."""
     return max(5, min(10, int(MAX_FRAMES / max(1.0, seconds) + 1e-6)))

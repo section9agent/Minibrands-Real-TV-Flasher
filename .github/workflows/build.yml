@@ -1,4 +1,4 @@
-name: Build Windows and Linux apps
+name: Build Windows, Linux and macOS apps
 
 on:
   workflow_dispatch:          # "Run workflow" button on the Actions tab: builds both and drafts a release
@@ -6,7 +6,7 @@ on:
       version:
         description: "Version for the draft release (tag v<version>, notes from RELEASE_NOTES_v<version>.md)"
         required: true
-        default: "1.5"
+        default: "1.6"
   push:
     tags: ["v*"]              # pushing a tag like v1.5 does the same
 
@@ -32,6 +32,10 @@ jobs:
             name: windows-x64
           - os: ubuntu-22.04    # older base = works on more Linux systems (SteamOS included)
             name: linux-x64
+          - os: macos-15        # Apple Silicon (M1 and newer)
+            name: macos-apple-silicon
+          - os: macos-15-intel  # Intel Macs (GitHub's last Intel runner, supported until Aug 2027)
+            name: macos-intel
     runs-on: ${{ matrix.os }}
     name: ${{ matrix.name }}
 
@@ -46,6 +50,10 @@ jobs:
 
       - name: Install dependencies (Windows)
         if: runner.os == 'Windows'
+        run: python -m pip install -r requirements.txt pyinstaller
+
+      - name: Install dependencies (macOS)
+        if: runner.os == 'macOS'
         run: python -m pip install -r requirements.txt pyinstaller
 
       - name: Install dependencies (Linux)
@@ -77,6 +85,30 @@ jobs:
           chmod +x "dist/Mini Verse Real TV Flasher/Mini Verse Real TV Flasher"
           tar -C dist -czf "${{ github.workspace }}/Mini-Verse-Real-TV-Flasher-${{ matrix.name }}.tar.gz" "Mini Verse Real TV Flasher"
 
+      - name: Package (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          set -e
+          APP="dist/Mini Verse Real TV Flasher.app"
+          test -d "$APP"
+          # PyInstaller signs ad hoc; re-sign the whole bundle so Apple Silicon accepts every file in it
+          codesign --force --deep --sign - "$APP"
+          codesign --verify --deep "$APP"
+          mkdir dmg
+          cp -R "$APP" dmg/
+          ln -s /Applications dmg/Applications
+          hdiutil create -volname "Mini Verse Real TV Flasher" -srcfolder dmg -ov -format UDZO \
+            "${{ github.workspace }}/Mini-Verse-Real-TV-Flasher-${{ matrix.name }}.dmg"
+
+      - name: Smoke test (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          file "dist/Mini Verse Real TV Flasher.app/Contents/MacOS/Mini Verse Real TV Flasher"
+          TAPEDECK_HOME=/tmp/rtvhome TAPEDECK_PORT=8765 "dist/Mini Verse Real TV Flasher.app/Contents/MacOS/Mini Verse Real TV Flasher" --no-browser &
+          sleep 8
+          curl -sf http://127.0.0.1:8765/api/info
+          kill %1
+
       - name: Smoke test (Linux, headless)
         if: runner.os == 'Linux'
         run: |
@@ -95,7 +127,7 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     env:
-      # version: from the Run-workflow box, or from the pushed tag (v1.5 -> 1.5)
+      # version: from the Run-workflow box, or from the pushed tag (v1.6 -> 1.6)
       VERSION: ${{ github.event_name == 'workflow_dispatch' && inputs.version || github.ref_name }}
     steps:
       - name: Work out tag and notes file
@@ -124,3 +156,5 @@ jobs:
           files: |
             Mini-Verse-Real-TV-Flasher-windows-x64.zip
             Mini-Verse-Real-TV-Flasher-linux-x64.tar.gz
+            Mini-Verse-Real-TV-Flasher-macos-apple-silicon.dmg
+            Mini-Verse-Real-TV-Flasher-macos-intel.dmg

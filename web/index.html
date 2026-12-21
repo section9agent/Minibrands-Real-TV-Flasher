@@ -115,6 +115,13 @@
             <label><input type="radio" name="fit" value="stretch"> Stretch</label>
           </div>
           <div class="row tight">
+            <label class="lbl" title="The TV stops when the video ends and there is no play button, so this stores your clip several times in a row on the tape (up to the TV's 512 frames). The sound is repeated before compression, so the joins are seamless.">Repeat
+              <select id="e-repeat">
+                <option value="1" selected>Play once</option><option value="2">2 times</option><option value="3">3 times</option>
+                <option value="4">4 times</option><option value="5">5 times</option><option value="6">6 times</option>
+                <option value="8">8 times</option><option value="10">10 times</option>
+                <option value="max">As many as fit</option>
+              </select></label>
             <label class="lbl" title="Fades the picture to black and the sound to silence over the last seconds of the clip">Fade out at the end
               <select id="e-fade">
                 <option value="0">Off</option><option value="1">1 second</option>

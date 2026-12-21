@@ -5,7 +5,7 @@ Run:  python app.py             (opens its own window; needs pywebview)
 """
 from __future__ import annotations
 
-APP_VERSION = "1.5"
+APP_VERSION = "1.6"
 
 import base64
 import io
@@ -33,14 +33,18 @@ PORT = int(os.environ.get("TAPEDECK_PORT", "8765"))
 APP_DIR = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else ROOT
 OLD_HOME = Path.home() / "Minibrands Real TV Flasher"          # where versions before 1.3 kept files (not used; for reference)
 HOME_FALLBACK = Path.home() / "Mini Verse Real TV Flasher"     # used if the program's own folder can't be written
+MAC_HOME = Path.home() / "Documents" / "Mini Verse Real TV Flasher"   # macOS: files live in Documents
 
 
 def _pick_workspace() -> Path:
-    """Files live in a 'Tape Files' folder next to the program; if that folder can't be written
-    (e.g. the app sits in a read-only place), fall back to the home folder."""
+    """Windows/Linux: files live in a 'Tape Files' folder next to the program; if that folder can't be
+    written (e.g. the app sits in a read-only place), fall back to the home folder.
+    macOS: an app is a sealed .app bundle (and macOS may run a downloaded one from a hidden read-only copy),
+    so files always go to Documents/Mini Verse Real TV Flasher."""
     if os.environ.get("TAPEDECK_HOME"):
         return Path(os.environ["TAPEDECK_HOME"])
-    for cand in (APP_DIR / "Tape Files", HOME_FALLBACK):
+    cands = (MAC_HOME, HOME_FALLBACK) if sys.platform == "darwin" else (APP_DIR / "Tape Files", HOME_FALLBACK)
+    for cand in cands:
         try:
             cand.mkdir(parents=True, exist_ok=True)
             probe = cand / ".write_test"
@@ -259,25 +263,36 @@ def encoder_encode(progress, opts):
     if dur < 1:
         raise tf.TapeError("The clip must be at least 1 second long.")
     fit = opts.get("fit", "crop")
+    rep = opts.get("repeat") or 1
+    rep = "max" if rep == "max" else max(1, min(50, int(rep)))
     f = opts.get("fps") or "auto"
-    fps = tf.auto_fps(dur) if f == "auto" else int(f)
+    n, fps, per = tf.plan_repeat(dur, rep, f if f == "auto" else int(f))
     if fps not in tf.FPS_CHOICES:
         fps = tf.FPS
+        n, fps, per = tf.plan_repeat(dur, rep, fps)
+    clip = per / fps                                  # whole frames, so sound and picture stay in step on every pass
+    total = clip * n
     layout = "compact" if opts.get("layout") == "compact" else "safe"
     ks = KS_COMPACT if layout == "compact" else KS_SAFE
     tf.LAYOUT = layout
     limit = min(tf.LONG_MAX_SECONDS, tf.MAX_FRAMES / fps)
-    if dur > limit + 0.01:
-        raise tf.TapeError(f"At {fps} fps a tape holds at most {limit:.0f} s (the TV accepts up to {tf.MAX_FRAMES} frames). "
-                           f"Shorten the selection{' or switch to 5 fps' if fps == 10 else ''}.")
+    if total > limit + 0.01:
+        what = f"{n} × {clip:.1f} s = {total:.1f} s" if n > 1 else f"{total:.1f} s"
+        raise tf.TapeError(f"At {fps} fps a tape holds at most {limit:.0f} s (the TV accepts up to {tf.MAX_FRAMES} frames); "
+                           f"this is {what}. Shorten the selection, repeat it fewer times"
+                           f"{' or pick a lower frame rate' if fps > 5 else ''}.")
     progress(0.02, "Encoding audio")
-    fade = max(0.0, min(float(opts.get("fade_out") or 0), dur / 2))
-    mp3 = media.encode_mp3(e["src"], start, dur, bool(opts.get("normalize", True)), e["info"]["has_audio"], fade)
+    fade = max(0.0, min(float(opts.get("fade_out") or 0), total / 2))
+    mp3 = media.encode_mp3(e["src"], start, clip, bool(opts.get("normalize", True)), e["info"]["has_audio"], fade, n)
     progress(0.10, "Grabbing frames")
-    frames = media.extract_frames(e["src"], start, dur, fit, lambda f: progress(0.10 + 0.3 * f, "Grabbing frames"), fps=fps,
-                                  fade_out=fade)
-    if not frames:
+    once = media.extract_frames(e["src"], start, clip, fit, lambda f: progress(0.10 + 0.3 * f, "Grabbing frames"), fps=fps,
+                                fade_out=fade if n == 1 else 0.0)
+    if not once:
         raise media.MediaError("No frames came out of that part of the video.")
+    frames = once * n if n > 1 else once
+    if n > 1 and fade:
+        frames = media.fade_frames(frames, fps, fade)
+    dur = total
     progress(0.45, "Fitting picture quality to the tape")
     best = media.fit_quality(frames, len(mp3), progress=lambda f: progress(0.45 + 0.35 * f, "Fitting quality"), ks=ks,
                              fps=fps, qmin=10 if dur > tf.MAX_SECONDS else 30)
@@ -297,6 +312,7 @@ def encoder_encode(progress, opts):
         i += 1
     out.write_bytes(img)
     return dict(path=str(out), name=out.name, quality=q, frames=len(jp), seconds=round(len(jp) / fps, 1), fps=fps, long=dur > tf.MAX_SECONDS, layout=layout,
+                repeat=n, clip_seconds=round(clip, 2),
                 risky=len(lay["risky_frames"]), squeezed=len(lay.get("squeezed", [])), max_frame=lay["max_frame"], used_kb=lay["used_bytes"] // 1024, free_kb=lay["free_bytes"] // 1024)
 
 
@@ -548,8 +564,12 @@ class H(BaseHTTPRequestHandler):
                 return self._json(name_backup(body.get("path", ""), body.get("tag"), body.get("name", "")))
             if p == "/api/reveal":
                 path = Path(body.get("path", ""))
-                if os.name == "nt" and path.exists():
-                    os.startfile(path.parent if path.is_file() else path)  # type: ignore[attr-defined]
+                if path.exists():
+                    if os.name == "nt":
+                        os.startfile(path.parent if path.is_file() else path)  # type: ignore[attr-defined]
+                    elif sys.platform == "darwin":       # Finder, with the file selected
+                        import subprocess
+                        subprocess.Popen(["open", "-R", str(path)] if path.is_file() else ["open", str(path)])
                 return self._json(dict(ok=True))
             return self._err("not found", 404)
         except (tf.TapeError, media.MediaError, flasher.FlashError) as e:

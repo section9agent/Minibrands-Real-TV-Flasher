@@ -118,22 +118,28 @@ def jpeg_frame(im: Image.Image, quality: int) -> bytes:
     return jp
 
 
-def encode_mp3(src: str, start: float, dur: float, normalize: bool, has_audio: bool, fade_out: float = 0.0) -> bytes:
+def encode_mp3(src: str, start: float, dur: float, normalize: bool, has_audio: bool, fade_out: float = 0.0,
+               repeat: int = 1) -> bytes:
     """ID3 tag + MPEG-1 Layer III 48 kbps 32 kHz mono frames, headers exactly FF FB 38 C0.
-    fade_out: seconds of fade to silence ending where the video ends."""
+    repeat: the clip's sound is repeated sample-exactly (aloop) BEFORE MP3 encoding, so the joins are seamless.
+    fade_out: seconds of fade to silence ending where the (last repeat of the) video ends."""
+    total = dur * repeat
+    adur = total + 0.15        # factory audio always runs ~0.1 s past the last video frame
     af = ["loudnorm=I=-16:TP=-1.5:LRA=11"] if normalize else []
-    adur = dur + 0.15          # factory audio always runs ~0.1 s past the last video frame
+    af += ["aresample=32000", "aformat=sample_fmts=s16:channel_layouts=mono",
+           f"atrim=end={dur:.4f}", "asetpts=N/SR/TB"]
+    if repeat > 1:
+        af += [f"aloop=loop={repeat - 1}:size={int(round(dur * 32000))}", "asetpts=N/SR/TB"]
     if fade_out > 0:
-        af += [f"afade=t=out:st={max(0.0, dur - fade_out):.3f}:d={fade_out:.3f}",
-               f"atrim=end={dur:.3f}"]          # silence after the video ends (apad fills the tail)
-    af = af + [f"apad=whole_dur={adur:.3f}"]
+        af += [f"afade=t=out:st={max(0.0, total - fade_out):.3f}:d={fade_out:.3f}"]
+    af += [f"atrim=end={total:.4f}", f"apad=whole_dur={adur:.3f}"]
     if has_audio:
-        inp = ["-ss", f"{start:.3f}", "-t", f"{adur:.3f}", "-i", src, "-vn"]
+        inp = ["-ss", f"{start:.3f}", "-t", f"{dur + 0.25:.3f}", "-i", src, "-vn"]
     else:
-        inp = ["-f", "lavfi", "-t", f"{adur:.3f}", "-i", "anullsrc=r=32000:cl=mono"]
+        inp = ["-f", "lavfi", "-t", f"{dur + 0.25:.3f}", "-i", "anullsrc=r=32000:cl=mono"]
     with tempfile.TemporaryDirectory() as td:
         out = str(Path(td) / "a.mp3")
-        _run(inp + (["-af", ",".join(af)] if af else []) + [
+        _run(inp + ["-af", ",".join(af)] + [
             "-ac", "1", "-ar", "32000", "-c:a", "libmp3lame", "-b:a", "48k", "-write_xing", "0",
             "-id3v2_version", "0", "-f", "mp3", out])
         raw = Path(out).read_bytes()
@@ -153,6 +159,21 @@ def encode_mp3(src: str, start: float, dur: float, normalize: bool, has_audio: b
     if not frames:
         raise MediaError("MP3 encoding produced no frames (does this ffmpeg have libmp3lame?)")
     return tf.ID3_TAG + b"".join(frames)
+
+
+def fade_frames(frames: list[Image.Image], fps: int, fade_out: float) -> list[Image.Image]:
+    """Fade the last `fade_out` seconds of a frame list to black (same ramp as ffmpeg's fade filter)."""
+    if fade_out <= 0:
+        return frames
+    n, total = len(frames), len(frames) / fps
+    out = list(frames)
+    black = None
+    for i in range(max(0, n - int(round(fade_out * fps)) - 1), n):
+        level = max(0.0, min(1.0, (total - i / fps - 1 / fps) / fade_out))
+        if level < 1:
+            black = black or Image.new("RGB", frames[i].size)
+            out[i] = Image.blend(black, frames[i], level)
+    return out
 
 
 def fit_quality(frames: list[Image.Image], mp3_len: int, qmax=90, qmin=30, progress=None, ks=None, fps: int = tf.FPS):
