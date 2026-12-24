@@ -176,9 +176,10 @@ def player_meta():
     if not d:
         return None
     return dict(path=STATE["player_path"], name=Path(STATE["player_path"]).name, tag=d.tag, title=d.title,
-                fps=d.fps, frames=len(d.frames), ok=d.frame_ok, good=sum(d.frame_ok),
+                fps=d.fps, playback_fps=float(tf.playback_fps(d.fps)), frames=len(d.frames), ok=d.frame_ok, good=sum(d.frame_ok),
                 max_frame=max(map(len, d.frames)) if d.frames else 0, frame_limit=tf.MAX_FRAME,
-                duration=round(d.duration, 2), mp3_bytes=len(d.mp3), audio_seconds=round(tf.mp3_frames(d.mp3) * 0.036, 2))
+                duration=round(d.duration, 2), mp3_bytes=len(d.mp3), audio_kbps=tf.mp3_kbps(d.mp3),
+                audio_seconds=round(tf.mp3_frames(d.mp3) * 0.036, 2))
 
 
 def frame_png(i: int, scale: int = 1) -> bytes:
@@ -213,7 +214,7 @@ def player_export(progress, out):
                 progress(0.7 * i / len(d.frames), "Writing frames")
         Path(td, "a.mp3").write_bytes(d.mp3)
         progress(0.75, "Making MP4")
-        media._run(["-framerate", str(d.fps), "-i", str(Path(td, "f%05d.png")), "-i", str(Path(td, "a.mp3")),
+        media._run(["-framerate", str(tf.playback_fps(d.fps)), "-i", str(Path(td, "f%05d.png")), "-i", str(Path(td, "a.mp3")),
                     "-vf", "scale=640:512:flags=neighbor", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "18",
                     "-c:a", "aac", "-b:a", "128k", "-shortest", out])
     return dict(path=out)
@@ -228,10 +229,12 @@ def encoder_load(progress, path):
     progress(0.01, "Making a preview you can scrub through")
     media.make_preview(path, str(prev), info["duration"], lambda f: progress(f, "Making preview"))
     STATE["encoder"] = dict(src=path, info=info, preview=str(prev))
-    return dict(src=path, name=Path(path).name, preview="/media/preview", **info)
+    return dict(src=path, name=Path(path).name, preview="/media/preview", **info,
+                auto_rates=tf.FPS_CHOICES, full_audio_seconds=tf.FULL_AUDIO_SECONDS,
+                timing={f: dict(rate=float(tf.playback_fps(f)), limit=tf.frame_limit(f)) for f in tf.FPS_CHOICES})
 
 
-def encoder_estimate(start, dur, fit, fps=tf.FPS, layout="safe"):
+def encoder_estimate(start, dur, fit, fps=tf.FPS, layout="safe", total=None):
     e = STATE["encoder"]
     if not e:
         raise tf.TapeError("Load a video first.")
@@ -241,17 +244,20 @@ def encoder_estimate(start, dur, fit, fps=tf.FPS, layout="safe"):
         t = start + (k + 0.5) * dur / n
         sample += media.extract_frames(e["src"], t, 0.1, fit)[:1]
     avg = sum(len(media.jpeg_frame(f, 90)) for f in sample) / max(1, len(sample))
-    if layout == "compact":     # whole chip after the audio (~6 KB/s of MP3 comes out of the same space)
-        video = int((tf.MAX_SECTORS - tf.DATA_SECTOR - 1) * tf.SECTOR - 6000 * min(dur, tf.LONG_MAX_SECONDS) - 4096)
+    total = min(total or dur, tf.LONG_MAX_SECONDS)
+    if layout == "compact":
+        audio_bytes = total * tf.audio_kbps(total) * 125
+        video = int((tf.MAX_SECTORS - tf.DATA_SECTOR - 1) * tf.SECTOR - audio_bytes - 4096)
     else:                       # video space after the bad zone, minus filler
         video = int((tf.MAX_SECTORS * tf.SECTOR - tf.RES_FLOOR) * 0.93)
-    limit = min(tf.LONG_MAX_SECONDS, tf.MAX_FRAMES / fps)
-    mx = min(video / (avg * fps + 8 * fps), limit)                 # seconds at quality 90
+    rate = float(tf.playback_fps(fps))
+    limit = tf.frame_limit(fps) / rate
+    mx = min(video / ((avg + 8) * rate), limit)                 # seconds at quality 90
     q_at = {}
     for q in (60, 40, 25, 15):                                   # rough length at lower qualities
         a_q = sum(len(media.jpeg_frame(f, q)) for f in sample) / max(1, len(sample))
-        q_at[q] = round(min(video / (a_q * fps + 8 * fps), limit), 1)
-    return dict(avg_frame=int(avg), max_seconds_q90=round(mx, 1), fits_q90=dur <= mx, limit=round(limit, 1),
+        q_at[q] = round(min(video / ((a_q + 8) * rate), limit), 1)
+    return dict(avg_frame=int(avg), max_seconds_q90=round(mx, 1), fits_q90=total <= mx, limit=round(limit, 2),
                 factory_max=tf.MAX_SECONDS, seconds_at_q=q_at)
 
 
@@ -270,17 +276,18 @@ def encoder_encode(progress, opts):
     if fps not in tf.FPS_CHOICES:
         fps = tf.FPS
         n, fps, per = tf.plan_repeat(dur, rep, fps)
-    clip = per / fps                                  # whole frames, so sound and picture stay in step on every pass
+    rate = float(tf.playback_fps(fps))
+    clip = per / rate                                  # whole frames, so sound and picture stay in step on every pass
     total = clip * n
     layout = "compact" if opts.get("layout") == "compact" else "safe"
     ks = KS_COMPACT if layout == "compact" else KS_SAFE
     tf.LAYOUT = layout
-    limit = min(tf.LONG_MAX_SECONDS, tf.MAX_FRAMES / fps)
-    if total > limit + 0.01:
+    limit = tf.frame_limit(fps)
+    if n * per > limit:
         what = f"{n} × {clip:.1f} s = {total:.1f} s" if n > 1 else f"{total:.1f} s"
-        raise tf.TapeError(f"At {fps} fps a tape holds at most {limit:.0f} s (the TV accepts up to {tf.MAX_FRAMES} frames); "
+        raise tf.TapeError(f"At {fps} fps a tape holds at most {limit / rate:.2f} s ({limit} frames); "
                            f"this is {what}. Shorten the selection, repeat it fewer times"
-                           f"{' or pick a lower frame rate' if fps > 5 else ''}.")
+                           f"{' or pick a lower frame rate' if fps > min(tf.FPS_CHOICES) else ''}.")
     progress(0.02, "Encoding audio")
     fade = max(0.0, min(float(opts.get("fade_out") or 0), total / 2))
     mp3 = media.encode_mp3(e["src"], start, clip, bool(opts.get("normalize", True)), e["info"]["has_audio"], fade, n)
@@ -289,6 +296,11 @@ def encoder_encode(progress, opts):
                                 fade_out=fade if n == 1 else 0.0)
     if not once:
         raise media.MediaError("No frames came out of that part of the video.")
+    # If the source ends just short of a whole frame, keep each pass aligned with aloop.
+    if len(once) == per - 1:
+        once.append(once[-1])
+    elif len(once) != per:
+        raise media.MediaError("Too few video frames for the selected duration. Shorten the selection.")
     frames = once * n if n > 1 else once
     if n > 1 and fade:
         frames = media.fade_frames(frames, fps, fade)
@@ -311,8 +323,8 @@ def encoder_encode(progress, opts):
         out = WORK / "encoded" / f"{name} {i}.bin"
         i += 1
     out.write_bytes(img)
-    return dict(path=str(out), name=out.name, quality=q, frames=len(jp), seconds=round(len(jp) / fps, 1), fps=fps, long=dur > tf.MAX_SECONDS, layout=layout,
-                repeat=n, clip_seconds=round(clip, 2),
+    return dict(path=str(out), name=out.name, quality=q, frames=len(jp), seconds=round(len(jp) / rate, 1), fps=fps, long=dur > tf.MAX_SECONDS, layout=layout,
+                repeat=n, audio_kbps=tf.mp3_kbps(mp3), clip_seconds=round(clip, 2),
                 risky=len(lay["risky_frames"]), squeezed=len(lay.get("squeezed", [])), max_frame=lay["max_frame"], used_kb=lay["used_bytes"] // 1024, free_kb=lay["free_bytes"] // 1024)
 
 
@@ -351,7 +363,7 @@ def identify_tape(img: bytes) -> dict:
             pass
     try:
         d = tf.decode_dump(img, KS, check=False)
-        info.update(tag=d.tag, frames=len(d.frames), seconds=round(len(d.frames) / max(1, d.fps), 1))
+        info.update(tag=d.tag, frames=len(d.frames), seconds=round(len(d.frames) / float(tf.playback_fps(d.fps)), 1))
         if d.frames:
             im = Image.open(io.BytesIO(d.frames[min(len(d.frames) - 1, len(d.frames) // 4)])).convert("RGB")
             im = im.transpose(Image.Transpose.ROTATE_90).resize((240, 192))
@@ -546,7 +558,8 @@ class H(BaseHTTPRequestHandler):
                 d_ = float(body["duration"])
                 return self._json(encoder_estimate(float(body["start"]), d_, body.get("fit", "crop"),
                                                   tf.auto_fps(d_) if f == "auto" else int(f),
-                                                  "compact" if body.get("layout") == "compact" else "safe"))
+                                                  "compact" if body.get("layout") == "compact" else "safe",
+                                                  total=float(body.get("total", d_))))
             if p == "/api/encoder/encode":
                 return self._json(dict(job=start_job(encoder_encode, body)))
             if p == "/api/flasher/detect":

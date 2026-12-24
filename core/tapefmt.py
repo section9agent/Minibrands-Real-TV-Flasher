@@ -1,7 +1,7 @@
 """Mini Verse "Real TV" tape image format: parse, decode, build, encrypt.
 
 A tape is a 2 MiB SPI flash holding a FAT12 volume:
-    /01/00.MP3   ID3 (32 B) + MPEG-1 Layer III, 48 kbps, 32 kHz, mono, 216-byte frames
+    /01/00.MP3   ID3 (32 B) + mono MP3, 48 kbps at 32 kHz or 24 kbps at 16 kHz
     /RES.BIN     "ANIM" container of baseline JPEG frames (stored 128x160 = 160x128 rotated 90 deg CW), 10 fps
 File contents are XORed with an address-dependent keystream (same on every tape); the FAT area and the
 directory cluster are plain. Slack after each file is raw 0x00, space after the volume is 0xFF, and a fixed
@@ -12,6 +12,7 @@ from __future__ import annotations
 import os
 import struct
 from dataclasses import dataclass, field
+from fractions import Fraction
 from pathlib import Path
 
 import numpy as np
@@ -28,8 +29,9 @@ TRAILER = bytes.fromhex("045a0b990bc1e89f27f9974db8e61139a61b1c79a27615407c06668
 MAX_SECTORS = 4044            # largest volume seen on a real tape; keys beyond it are less certain
 FPS = 10
 ID3_TAG = b"ID3\x03\x00\x00\x00\x00\x00\x16" + b"\x00" * 22
-MP3_FRAME = 216
-MP3_HDR = bytes.fromhex("fffb38c0")
+# Both MPEG-1 and MPEG-2 profiles have 36 ms frames.
+MP3_HEADERS = {48: bytes.fromhex("fffb38c0"), 24: bytes.fromhex("fff338c0")}
+MP3_FRAME_BYTES = {48: 216, 24: 108}
 ANIM_FIXED = 0x34
 JPEG_W, JPEG_H = 128, 160     # as stored (portrait); displayed rotated 90 deg CCW -> 160x128
 
@@ -566,7 +568,7 @@ class Decoded:
 
     @property
     def duration(self):
-        return max(len(self.frames) / self.fps, (len(self.mp3) - 32) / MP3_FRAME * 0.036)
+        return max(len(self.frames) / float(playback_fps(self.fps)), mp3_frames(self.mp3) * 0.036)
 
 
 def decode_dump(img: bytes, ks: Keystore, check=True, progress=None) -> Decoded:
@@ -588,8 +590,13 @@ def decode_dump(img: bytes, ks: Keystore, check=True, progress=None) -> Decoded:
 
 
 # ----------------------------------------------------------------------------------------- build -------
+def mp3_kbps(mp3: bytes) -> int:
+    # Recognize our MPEG-2 streams, keeping the factory default for damaged dumps.
+    return 24 if mp3.startswith(MP3_HEADERS[24][:3], len(ID3_TAG)) else 48
+
+
 def mp3_frames(mp3: bytes) -> int:
-    return (len(mp3) - len(ID3_TAG)) // MP3_FRAME
+    return max(0, len(mp3) - len(ID3_TAG)) // MP3_FRAME_BYTES[mp3_kbps(mp3)]
 
 
 def clusters(n: int) -> int:
@@ -613,28 +620,58 @@ RES_FLOOR = 0xE1A00                    # RES.BIN starts here (first clean spot f
 SAFE_MODE = "tail"  # how frames dodge unconfirmed key bytes: tail / seg (back-to-back frames), gap (TV ignores it), None
 DEFAULT_TITLE = 21   # factory titles are 0-32; T1-021 is the longest factory tape (34.9 s). 900 made the TV stop early.
 MAX_SECONDS = 35.0    # longest factory tape is 34.9 s (349 frames)
-LONG_MAX_SECONDS = 102.4   # 512 frames at 5 fps (audio could go to ~116 s before the bad zone at 0xB0000)
-FPS_CHOICES = (10, 9, 8, 7, 6, 5)   # factory tapes are 10 fps; the TV honours the header's fps (5 fps confirmed, test P)
+# Leave room for the ID3 tag, encoder delay, final padding and sector alignment.
+FULL_AUDIO_SECONDS = 116
+LONG_MAX_SECONDS = 232
+FPS_CHOICES = tuple(range(10, 1, -1))
 # The TV's frame list holds exactly 512 entries: 512 frames played (test Q); 513, 569, 570 and 600 cut out
 # immediately (tests R, S, T, L).
 MAX_FRAMES = 512
 
 
+def audio_kbps(seconds: float) -> int:
+    return 48 if seconds <= FULL_AUDIO_SECONDS + 1e-9 else 24
+
+
+def playback_fps(fps: int) -> Fraction:
+    """Frames per audio second. Keep the original integer in the ANIM header."""
+    # Model the TV timer as an integer number of centiseconds per frame.
+    # Preserve unknown high rates when opening nonstandard dumps.
+    return Fraction(100, 100 // fps) if 1 <= fps <= 100 else Fraction(fps or FPS)
+
+
+def frame_limit(fps: int) -> int:
+    """At low frame rates the audio budget runs out before the frame table."""
+    return min(MAX_FRAMES, int(LONG_MAX_SECONDS * playback_fps(fps)))
+
+
+def frame_count(seconds: float, fps: int) -> int:
+    # Round half up, like Math.round in the trim UI.
+    return max(1, int(seconds * float(playback_fps(fps)) + 0.5))
+
+
 def plan_repeat(clip: float, repeat, fps_choice) -> tuple[int, int, int]:
-    """(repeats, fps, frames per pass) for a clip played `repeat` times ("max" = as many as the 512 frames allow).
+    """(repeats, fps, frames per pass) for a clip played `repeat` times ("max" = as many as fit).
     Auto frame rate is chosen for the total length; with "max" it keeps the clip's own auto rate."""
     if repeat == "max":
         fps = auto_fps(clip) if fps_choice == "auto" else int(fps_choice)
-        per = max(1, int(round(clip * fps)))
-        return max(1, MAX_FRAMES // per), fps, per
+        per = frame_count(clip, fps)
+        return max(1, frame_limit(fps) // per), fps, per
     n = max(1, int(repeat))
-    fps = auto_fps(clip * n) if fps_choice == "auto" else int(fps_choice)
-    return n, fps, max(1, int(round(clip * fps)))
+    fps = auto_fps(clip, n) if fps_choice == "auto" else int(fps_choice)
+    return n, fps, frame_count(clip, fps)
 
 
-def auto_fps(seconds: float) -> int:
-    """Smoothest frame rate (10 down to 5) that keeps a clip within the TV's 512 frames."""
-    return max(5, min(10, int(MAX_FRAMES / max(1.0, seconds) + 1e-6)))
+def auto_fps(seconds: float, repeat: int = 1) -> int:
+    """Fastest header whose whole, individually rounded passes fit."""
+    for fps in FPS_CHOICES:
+        rate = float(playback_fps(fps))
+        limit = frame_limit(fps)
+        if seconds * repeat <= limit / rate + 1e-9 and frame_count(seconds, fps) * repeat <= limit:
+            return fps
+    return FPS_CHOICES[-1]
+
+
 _BAD = None
 
 
@@ -918,13 +955,13 @@ def build_image(mp3: bytes, frames: list[bytes], title: int, ks: Keystore, seria
     big = [i for i, f in enumerate(frames) if len(f) > MAX_FRAME]
     if big:
         raise TapeError(f"{len(big)} frame(s) are bigger than any factory frame ({MAX_FRAME} bytes); the TV would stop on them.")
-    if mp3_frames(mp3) * 0.036 < len(frames) / fps:
+    rate = float(playback_fps(fps))
+    if mp3_frames(mp3) * 0.036 < len(frames) / rate:
         raise TapeError("The audio is shorter than the video; the TV expects audio to last at least as long.")
-    if len(frames) > MAX_FRAMES:
-        raise TapeError(f"The TV only accepts up to {MAX_FRAMES} frames ({MAX_FRAMES / fps:.0f} s at {fps} fps); "
-                        f"this clip has {len(frames)}. Shorten it{' or use 5 fps' if fps == 10 else ''}.")
-    if len(frames) > LONG_MAX_SECONDS * fps + 1:
-        raise TapeError(f"Clips can be at most {LONG_MAX_SECONDS:.0f} seconds (the audio has to fit before the bad zone).")
+    limit = frame_limit(fps)
+    if len(frames) > limit:
+        raise TapeError(f"At {fps} fps a tape holds {limit} frames ({limit / rate:.2f} s). "
+                        f"This clip has {len(frames)}. Shorten it or repeat it fewer times.")
     filler, shape = 0, {}
     if safe_mode in ("tail", "seg"):
         if srcs is None:
@@ -936,7 +973,7 @@ def build_image(mp3: bytes, frames: list[bytes], title: int, ks: Keystore, seria
         filler = shape["filler"]
     elif safe_mode == "gap":
         res_addr = res_addr_for(len(mp3))
-        res, filler = build_anim_safe(frames, title, res_addr, ks.conf, safe_mode)
+        res, filler = build_anim_safe(frames, title, res_addr, ks.conf, safe_mode, fps=fps)
     else:
         res = build_anim(frames, title, fps)
     plain, lay = build_plain(mp3, res, serial, ks if avoid_uncertain else None)

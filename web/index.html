@@ -115,7 +115,7 @@
             <label><input type="radio" name="fit" value="stretch"> Stretch</label>
           </div>
           <div class="row tight">
-            <label class="lbl" title="The TV stops when the video ends and there is no play button, so this stores your clip several times in a row on the tape (up to the TV's 512 frames). The sound is repeated before compression, so the joins are seamless.">Repeat
+            <label class="lbl" title="The TV stops when the video ends and there is no play button, so this stores your clip several times in a row on the tape (within the audio and frame limits). The sound is repeated before compression, so the joins are seamless.">Repeat
               <select id="e-repeat">
                 <option value="1" selected>Play once</option><option value="2">2 times</option><option value="3">3 times</option>
                 <option value="4">4 times</option><option value="5">5 times</option><option value="6">6 times</option>
@@ -129,12 +129,13 @@
               </select></label>
           </div>
           <div class="row tight">
-            <label class="lbl" title="The TV holds at most 512 frames per tape. Auto keeps 10 fps (like factory tapes) up to 51.2 s and lowers the frame rate just enough for longer clips (down to 5 fps = 102.4 s).">Frame rate
+            <label class="lbl" title="The TV holds at most 512 frames per tape. Auto keeps 10 fps (like factory tapes) up to 51.2 s and lowers the frame rate just enough for longer clips (down to 2 fps, up to 232 s). Audio switches from 48 to 24 kbps above 116 s, including repeats.">Frame rate
               <select id="e-fps">
                 <option value="auto" selected>Auto (smoothest that fits)</option>
                 <option value="10">10 fps (factory)</option>
                 <option value="9">9 fps</option><option value="8">8 fps</option><option value="7">7 fps</option>
                 <option value="6">6 fps</option><option value="5">5 fps</option>
+                <option value="4">4 fps</option><option value="3">3 fps</option><option value="2">2 fps</option>
               </select></label>
             <span class="dim" id="e-fpsnote"></span>
           </div>

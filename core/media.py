@@ -49,6 +49,7 @@ def _run(args, progress=None, total=None):
             if m:
                 t = int(m.group(1)) * 3600 + int(m.group(2)) * 60 + float(m.group(3))
                 progress(min(t / total, 1.0))
+    p.stderr.close()
     if p.wait() != 0:
         raise MediaError("ffmpeg failed:\n" + err.decode(errors="replace")[-1500:])
     return err.decode(errors="replace")
@@ -81,15 +82,19 @@ def _vf(fit: str, fps: int = tf.FPS, fade_out: float = 0.0, dur: float = 0.0) ->
     else:                     # crop: fill the screen
         s = "scale=160:128:force_original_aspect_ratio=increase:flags=lanczos,crop=160:128"
     fade = f",fade=t=out:st={max(0.0, dur - fade_out):.3f}:d={fade_out:.3f}" if fade_out > 0 and dur > 0 else ""
-    return f"fps={fps},{s},setsar=1{fade}"
+    rate = tf.playback_fps(fps)
+    # At corrected rates sample at the start of each TV interval, rather
+    # than picking a picture up to half a TV frame ahead of the audio.
+    rounding = ":round=up" if rate != fps else ""
+    return f"fps={rate}{rounding},{s},setsar=1{fade}"
 
 
 def extract_frames(src: str, start: float, dur: float, fit: str, progress=None, fps: int = tf.FPS,
                    fade_out: float = 0.0) -> list[Image.Image]:
-    """Landscape 160x128 RGB frames at `fps` (factory: 10)."""
+    """Landscape 160x128 RGB frames at the TV playback rate for the selected header."""
     with tempfile.TemporaryDirectory() as td:
         _run(["-ss", f"{start:.3f}", "-t", f"{dur:.3f}", "-i", src, "-an", "-vf", _vf(fit, fps, fade_out, dur),
-              "-frames:v", str(int(round(dur * fps))), str(Path(td) / "f%05d.png")], progress, dur)
+              "-frames:v", str(tf.frame_count(dur, fps)), str(Path(td) / "f%05d.png")], progress, dur)
         files = sorted(Path(td).glob("f*.png"))
         return [Image.open(f).convert("RGB") for f in files]
 
@@ -120,56 +125,55 @@ def jpeg_frame(im: Image.Image, quality: int) -> bytes:
 
 def encode_mp3(src: str, start: float, dur: float, normalize: bool, has_audio: bool, fade_out: float = 0.0,
                repeat: int = 1) -> bytes:
-    """ID3 tag + MPEG-1 Layer III 48 kbps 32 kHz mono frames, headers exactly FF FB 38 C0.
+    """ID3 tag + mono MP3. Select a profile for the whole tape, including repeats.
     repeat: the clip's sound is repeated sample-exactly (aloop) BEFORE MP3 encoding, so the joins are seamless.
     fade_out: seconds of fade to silence ending where the (last repeat of the) video ends."""
     total = dur * repeat
+    kbps = tf.audio_kbps(total)
+    hz = 32000 if kbps == 48 else 16000
     adur = total + 0.15        # factory audio always runs ~0.1 s past the last video frame
     af = ["loudnorm=I=-16:TP=-1.5:LRA=11"] if normalize else []
-    af += ["aresample=32000", "aformat=sample_fmts=s16:channel_layouts=mono",
+    af += [f"aresample={hz}", "aformat=sample_fmts=s16:channel_layouts=mono",
            f"atrim=end={dur:.4f}", "asetpts=N/SR/TB"]
     if repeat > 1:
-        af += [f"aloop=loop={repeat - 1}:size={int(round(dur * 32000))}", "asetpts=N/SR/TB"]
+        # A source ending between TV frames needs the same padding on every pass.
+        samples = round(dur * hz)
+        af += [f"apad=whole_len={samples}", f"aloop=loop={repeat - 1}:size={samples}", "asetpts=N/SR/TB"]
     if fade_out > 0:
         af += [f"afade=t=out:st={max(0.0, total - fade_out):.3f}:d={fade_out:.3f}"]
     af += [f"atrim=end={total:.4f}", f"apad=whole_dur={adur:.3f}"]
     if has_audio:
         inp = ["-ss", f"{start:.3f}", "-t", f"{dur + 0.25:.3f}", "-i", src, "-vn"]
     else:
-        inp = ["-f", "lavfi", "-t", f"{dur + 0.25:.3f}", "-i", "anullsrc=r=32000:cl=mono"]
+        inp = ["-f", "lavfi", "-t", f"{dur + 0.25:.3f}", "-i", f"anullsrc=r={hz}:cl=mono"]
     with tempfile.TemporaryDirectory() as td:
         out = str(Path(td) / "a.mp3")
         _run(inp + ["-af", ",".join(af)] + [
-            "-ac", "1", "-ar", "32000", "-c:a", "libmp3lame", "-b:a", "48k", "-write_xing", "0",
+            "-ac", "1", "-ar", str(hz), "-c:a", "libmp3lame", "-b:a", f"{kbps}k", "-write_xing", "0",
             "-id3v2_version", "0", "-f", "mp3", out])
         raw = Path(out).read_bytes()
-    frames, i = [], raw.find(b"\xff\xfb")
-    while i >= 0 and i + tf.MP3_FRAME <= len(raw):
-        h = raw[i:i + 4]
-        if h[:3] != b"\xff\xfb\x38":
-            j = raw.find(b"\xff\xfb\x38", i + 1)
-            if j < 0:
-                break
-            i = j
-            continue
-        fr = bytearray(raw[i:i + tf.MP3_FRAME])
-        fr[3] = 0xC0          # mono, no copyright/original/emphasis bits: matches factory tapes
-        frames.append(bytes(fr))
-        i += tf.MP3_FRAME
-    if not frames:
-        raise MediaError("MP3 encoding produced no frames (does this ffmpeg have libmp3lame?)")
-    return tf.ID3_TAG + b"".join(frames)
+    size = tf.MP3_FRAME_BYTES[kbps]
+    header = tf.MP3_HEADERS[kbps]
+    if not raw or len(raw) % size:
+        raise MediaError("MP3 encoding produced missing or incomplete frames.")
+    data = bytearray(raw)
+    for i in range(0, len(data), size):
+        if data[i:i + 3] != header[:3] or data[i + 3] & 0xC0 != 0xC0:
+            raise MediaError(f"Expected {kbps} kbps mono MP3 at {hz} Hz.")
+        data[i + 3] = header[3]  # clear copyright, original and emphasis flags
+    return tf.ID3_TAG + bytes(data)
 
 
 def fade_frames(frames: list[Image.Image], fps: int, fade_out: float) -> list[Image.Image]:
     """Fade the last `fade_out` seconds of a frame list to black (same ramp as ffmpeg's fade filter)."""
     if fade_out <= 0:
         return frames
-    n, total = len(frames), len(frames) / fps
+    rate = float(tf.playback_fps(fps))
+    n, total = len(frames), len(frames) / rate
     out = list(frames)
     black = None
-    for i in range(max(0, n - int(round(fade_out * fps)) - 1), n):
-        level = max(0.0, min(1.0, (total - i / fps - 1 / fps) / fade_out))
+    for i in range(max(0, n - int(round(fade_out * rate)) - 1), n):
+        level = max(0.0, min(1.0, (total - (i + 1) / rate) / fade_out))
         if level < 1:
             black = black or Image.new("RGB", frames[i].size)
             out[i] = Image.blend(black, frames[i], level)

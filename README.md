@@ -38,8 +38,10 @@ for your files).
   quality that fits. **Tape layout:** *Safe* is the layout proven on a real TV; *Compact* is factory-style
   with about 600 KB more room (higher quality), not yet tested on a TV.
   - Up to about 30 s looks like a factory tape (quality ~80).
-  - **Longer clips:** up to **102.4 s**. The TV holds 512 frames, so the **Auto** frame rate keeps 10 fps up to
-    51.2 s and lowers it just enough beyond that (60 s → 8 fps, 100 s → 5 fps). Quality drops as clips get longer.
+  - **Longer clips:** up to **232 s**. **Auto** picks the smoothest setting from 10 down to 2 fps that fits
+    the 512-frame limit. The encoder samples at the TV's playback rate for each setting. For example,
+    6 fps plays at 6.25 fps and holds 81.92 s. Audio switches from 48 to 24 kbps above 116 s including repeats.
+    Picture quality depends on how much space the frames need.
 - **Back up a tape** (Flasher tab): reads the tape twice and saves it to `backups/`, named after what's on
   it. Name a factory show once and later backups of it are named automatically.
 - **Flasher:** choose an image and press **Flash tape**. It finds the tape automatically on either breakout
