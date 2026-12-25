@@ -50,7 +50,7 @@ scrambling works, and how to put **your own video** on a tape.
 | Video | `RES.BIN` = "ANIM" container of **baseline JPEG frames, 128×160 stored (160×128 shown), 10 fps** |
 | Scrambling | **XOR with a keystream that depends only on the flash address**, the same on every tape and both board revisions. Fully recovered as 17 × 4 KB tables plus a small exception rule (section 6.6). File data only; FAT area is plain. |
 | Cloning | A byte-exact 2 MB image copied to a tape plays |
-| Custom video | **Works** (section 8). Limits: **512 frames** per tape, fps field honoured (5–10 fps), frames ≤ ~11.6 KB |
+| Custom video | **Works** (section 8). Limits: **512 frames** per tape, 2–10 fps selectable in the encoder, frames ≤ ~11.6 KB |
 
 ---
 
@@ -423,7 +423,7 @@ Learned by flashing test images to a real tape (section 9):
 | **Video reads don't starve the audio at normal loads.** | Test G's busiest 3/5/10-frame stretches use at most ~60% of what factory tapes demand, and the 13 s area is ordinary. |
 | **A tape can hold at most 512 frames.** 512 plays; 513 or more and playback cuts out immediately. It's a fixed 512-entry frame list, not a byte limit on the header (506 frames = 4,104 B and 512 = 4,152 B both play). So the longest clip is **51.2 s at 10 fps**. | Tests K, L, I, N, O, Q, R, S, T |
 | **Playback ends when the video ends**, even if the audio is longer. Long audio (60–100 s) itself is fine. | Tests M, P |
-| **The fps field in the `RES.BIN` header is honoured.** 5 fps plays at the right speed, so longer clips trade smoothness for length: 512 frames = 51.2 s at 10 fps, 64 s at 8 fps, 85.3 s at 6 fps, **102.4 s at 5 fps**. | Test P |
+| **The fps field in the `RES.BIN` header is honoured.** At 5 fps, 512 frames last **102.4 s**. For other settings, see the playback timing in section 10. | Test P |
 | **Damaged picture data = a glitch; damaged frame header or end marker = playback stops.** | Glitches at 0.9–1.0 s kept playing; damage to frame 40's header (test A) or the end of a frame (test D) stopped it. |
 | **There is no play button and no loop.** Playback starts when a tape is inserted and stops at the last frame; the only way to replay is to pull the tape out and put it back. So a "loop" has to be stored on the tape: the app's **Repeat** option writes the clip N times in a row, within the 512-frame limit (for example a 5 s clip × 10 = 50 s). | User report (no play control on the TV); repeat images still to be tested |
 | **Frames must be stored rotated (128×160).** | A test with frames rotated twice (160×128) showed garbage. |
@@ -433,9 +433,10 @@ Learned by flashing test images to a real tape (section 9):
 ## 8. Writing a custom tape
 
 The encoder offers two layouts. Both use the recovered keystream (section 6.6) and the same audio:
-`01/00.MP3` at `0x5C00`, ID3v2.3 (32 bytes), LAME 48 kbps / 32 kHz / mono, no Xing header, frame byte 3
-forced to `0xC0`, padded so it runs ~0.15 s past the video. Frames are always back to back (offsets =
-running sum of sizes), ≤ 11,666 bytes each, at most **512 frames**, fps 5–10 in the header.
+`01/00.MP3` at `0x5C00`, ID3v2.3 (32 bytes), mono LAME MP3 (48 kbps at 32 kHz or 24 kbps at 16 kHz),
+no Xing header and frame byte 3 set to `0xC0`. The encoder adds ~0.15 s of audio padding.
+Video frames are back to back (offsets = running sum of sizes), ≤ 11,666 bytes each,
+with at most **512 frames** and 2–10 fps in the header.
 
 ### 8.1 Safe layout (hardware-tested, test G)
 
@@ -446,7 +447,7 @@ running sum of sizes), ≤ 11,666 bytes each, at most **512 frames**, fps 5–10
    **tail filler**: zeros to the end of the window, then a second `FFD9`. A **beam search** (600 states)
    picks each frame's quality and where filler goes.
 3. About **quality 80** for 30 s of video (≈1.15 MB of video space).
-4. The audio must end before `0xB0000` (≈116 s).
+4. The audio must end before `0xB0000` (up to 116 s at 48 kbps or 232 s at 24 kbps).
 
 These restrictions were workarounds for the old keystore's wrong bytes. With the recovered keystream
 they're no longer needed, but this layout is what has been proven on a TV.
@@ -512,14 +513,17 @@ Clip: a 30 s music video (300 frames). All tests on the same physical tape.
   the audio is looped with ffmpeg `aloop` before MP3 encoding so the joins have no gap or click, verified
   with a sweep tone: each pass is exactly 96,000 samples at 32 kHz; a fade-out only applies to the last pass), fits quality to the tape, and builds the image with the **safe** (tested) or **compact**
   (factory-style, more room) layout from section 8, using the recovered keystream.
-  - **Length:** capped at **512 frames**, the TV's hard limit, and up to **102.4 s** overall.
-  - **Frame rate: Auto** (default) keeps 10 fps up to 51.2 s and then lowers it just enough to fit:
-    60 s → 8 fps, 80 s → 6 fps, 100 s → 5 fps. Manual 10–5 fps is also available. 5 fps is confirmed on the
-    TV (test P); 6–9 fps use the same header field. The audio could go to ~116 s, but frames are the real limit. Quality can drop to 10 for
-    long clips. The trimmer shows the expected quality and the limit for the chosen frame rate.
-  - Rough capacity with real footage (music video, ~3.6 KB/frame at q80): 60 s at 10 fps ≈ quality 40;
-    90 s at 5 fps ≈ quality 55. A worst-case busy test pattern gave 60 s @ 10 fps → q13 and 90 s @ 5 fps → q25;
-    90 s @ 10 fps doesn't fit for that kind of footage.
+  - **Length** is limited to **512 frames** and **232 s** including repeats. The encoder keeps
+    48 kbps audio through 116 s and switches to 24 kbps for longer clips.
+  - **Auto** picks the smoothest setting from **10 down to 2 fps** that fits. You can also choose
+    the frame rate manually. The encoder keeps the integer setting in the header and samples frames
+    using a frame interval of `100 // fps` hundredths of a second. For example, at the 6 fps setting
+    the TV shows a frame every 160 ms, so 512 frames last **81.92 s**. At 2 fps, the audio limit
+    allows **464 frames**. The trimmer shows the expected quality and the limit for the chosen rate.
+  - Picture quality can drop to 10 for long clips. At 90 s and 5 fps, the quality estimate was 55
+    for real footage (music video, ~3.6 KB/frame at q80) and 25 for a busy test pattern.
+    Earlier storage estimates for 60 s at 10 fps gave 40 and 13 respectively. That would take
+    600 frames, exceeding the TV's 512-frame limit even if the bytes fit.
 - **Flasher:** detects the tape through the RP2040, optionally **backs up** first (two reads compared;
   can be **skipped** with a checkbox), writes, verifies, retries, and tells you to **try the other
   breakout** if anything fails.

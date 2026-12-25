@@ -76,14 +76,14 @@ const Player = (() => {
   const cv = $("#screen"), ctx = cv.getContext("2d");
   let meta = null, imgs = [], audio = null, playing = false, t0 = 0, tBase = 0, seekT = 0, raf = 0;
 
-  function dur() { return meta ? Math.max(meta.frames / meta.fps, audio && isFinite(audio.duration) ? audio.duration : 0) : 0; }
+  function dur() { return meta ? Math.max(meta.frames / meta.playback_fps, audio && isFinite(audio.duration) ? audio.duration : 0) : 0; }
   function now() {
     if (!playing) return seekT;
     if (audio && !audio.paused && !audio.ended) return audio.currentTime;
     return tBase + (performance.now() - t0) / 1000;
   }
   function frameAt(t) {
-    let i = Math.min(meta.frames - 1, Math.floor(t * meta.fps));
+    let i = Math.min(meta.frames - 1, Math.floor(t * meta.playback_fps));
     if ($("#p-hold").checked) while (i > 0 && !meta.ok[i]) i--;
     return i;
   }
@@ -133,7 +133,7 @@ const Player = (() => {
     const bad = m.frames - m.good;
     $("#p-info").innerHTML = `<dt>File</dt><dd>${esc(m.name)}</dd><dt>Length</dt><dd>${fmt(m.duration)}</dd>
       <dt>Frames</dt><dd>${m.good} clean / ${m.frames}${bad ? ` <span class="dim">(${bad} damaged)</span>` : ""}</dd>
-      <dt>Audio</dt><dd>${fmt(m.audio_seconds)} · 48 kbps mono</dd>
+      <dt>Audio</dt><dd>${fmt(m.audio_seconds)} · ${m.audio_kbps} kbps mono</dd>
       <dt>Largest frame</dt><dd>${m.max_frame.toLocaleString()} bytes${m.max_frame > m.frame_limit ? ` <span style="color:var(--pink)">· too big for the TV (limit ${m.frame_limit.toLocaleString()})</span>` : ""}</dd>`;
     $("#p-strip").innerHTML = m.ok.map((o) => `<i class="${o ? "g" : "b"}"></i>`).join("");
     cancelAnimationFrame(raf); draw();
@@ -176,34 +176,49 @@ const Player = (() => {
 /* ---------------------------------------------------------------- ENCODER */
 const Encoder = (() => {
   const v = $("#e-video");
-  let src = null, D = 0, tin = 0, tout = 0, maxQ90 = 25, LIMIT = 110, FACTORY = 35, qAt = {}, looping = false;
+  let src = null, D = 0, tin = 0, tout = 0, maxQ90 = 25, FACTORY = 35, qAt = {}, looping = false;
 
   const tl = $("#e-tl");
   const x2t = (x) => Math.max(0, Math.min(D, (x / tl.clientWidth) * D));
   const t2p = (t) => `${(t / (D || 1)) * 100}%`;
   const fit = () => $("input[name=fit]:checked").value;
-  const MAXF = 512;                       // the TV's frame list holds 512 entries
   const autoFps = () => $("#e-fps").value === "auto";
-  const fpsFor = (secs) => Math.max(5, Math.min(10, Math.floor(MAXF / Math.max(1, secs) + 1e-6)));
-  // repeats (same rules as tapefmt.plan_repeat): "max" keeps the clip's own frame rate and fills 512 frames
-  const reps = () => {
-    const r = $("#e-repeat").value, len = Math.max(0.1, tout - tin);
-    if (r !== "max") return +r;
-    const f = autoFps() ? fpsFor(len) : +$("#e-fps").value;
-    return Math.max(1, Math.floor(MAXF / Math.max(1, Math.round(len * f))));
+  // Integer header for encoding, TV rate from the backend for timing.
+  const rateFor = (f) => src?.timing[f].rate ?? f;
+  const frameCount = (secs, f) => Math.max(1, Math.round(secs * rateFor(f)));
+  const fpsFor = (secs, n = 1) => {
+    if (!src) return 10;
+    for (const f of src.auto_rates) {
+      const {rate, limit} = src.timing[f];
+      if (secs * n <= limit / rate + 1e-9 && frameCount(secs, f) * n <= limit) return f;
+    }
+    return src.auto_rates[src.auto_rates.length - 1];
   };
-  const fps = () => autoFps() ? fpsFor($("#e-repeat").value === "max" ? (tout - tin) : (tout - tin) * reps()) : +$("#e-fps").value;
-  const total = () => (tout - tin) * reps();
+  // As in tapefmt.plan_repeat, "max" keeps the clip's own frame rate.
+  const fps = () => {
+    const r = $("#e-repeat").value;
+    return autoFps() ? fpsFor(tout - tin, r === "max" ? 1 : +r) : +$("#e-fps").value;
+  };
+  const rate = () => rateFor(fps());
+  const capacity = () => src.timing[fps()].limit;
+  const per = () => frameCount(tout - tin, fps());
+  const reps = () => {
+    const r = $("#e-repeat").value;
+    return r === "max" ? Math.max(1, Math.floor(capacity() / per())) : +r;
+  };
+  const total = () => per() * reps() / rate();
 
   function layout() {
-    const clipLen = tout - tin, n = reps(), len = clipLen * n;      // len = what plays on the TV
+    if (!src) return;
+    const clipLen = tout - tin, n = reps(), len = total();      // len = what plays on the TV
     $("#e-sel").style.left = t2p(tin); $("#e-sel").style.width = t2p(clipLen);
     $("#e-hin").style.left = t2p(tin); $("#e-hout").style.left = t2p(tout);
-    $("#e-sel").classList.toggle("over", len > LIMIT);
+    $("#e-sel").classList.toggle("over", per() * n > capacity());
     let note = `${fmt(tin)} → ${fmt(tout)}  (${clipLen.toFixed(1)} s${n > 1 ? ` × ${n} = ${len.toFixed(1)} s` : ""})`;
     $("#e-clip").textContent = note;
     const capEl = $("#e-cap");
-    $("#e-fpsnote").textContent = autoFps() ? `→ ${fps()} fps for this clip` : "";
+    const correction = rate() === fps() ? "" : ` (${rate().toFixed(2)} fps on TV)`;
+    $("#e-fpsnote").textContent = (autoFps() ? `→ ${fps()} fps` : "") + correction + (len > src.full_audio_seconds + 1e-9 ? " · 24 kbps audio" : "");
     $("#e-repnote") && ($("#e-repnote").textContent = n > 1 ? `plays ${n}× (${len.toFixed(1)} s in total)` : "");
     // rough quality the clip will land at
     let qNote = "full quality";
@@ -212,9 +227,9 @@ const Encoder = (() => {
       const q = qs.find((k) => len <= qAt[k] * 1.02);
       qNote = q ? `quality about ${q}` : "very low quality";
     }
-    const longNote = len > FACTORY + 0.01 ? ` · <span style="color:var(--sun1)">longer than any factory tape (${FACTORY} s): experimental, not tested on the TV yet</span>` : "";
-    if (len > LIMIT + 0.01) capEl.innerHTML = `<span style="color:var(--pink)">too long: at ${fps()} fps a tape holds at most ${LIMIT} s (the TV accepts up to 512 frames)${n > 1 ? " — repeat it fewer times" : ""}${!autoFps() && fps() > 5 ? " or try Auto / a lower frame rate" : ""}</span>`;
-    else if (len > maxQ90 * 1.02 && !Object.values(qAt).some((s) => len <= s * 1.02)) capEl.innerHTML = `<span style="color:var(--pink)">probably too long even at the lowest quality${fps() === 10 ? " — try 5 fps" : ""}</span>${longNote}`;
+    const longNote = len > FACTORY + 0.01 ? ` · <span style="color:var(--sun1)">longer than any factory tape (${FACTORY} s): experimental</span>` : "";
+    if (per() * n > capacity()) capEl.innerHTML = `<span style="color:var(--pink)">too long: at ${fps()} fps a tape holds at most ${(capacity() / rate()).toFixed(2)} s (${capacity()} frames)${n > 1 ? " — repeat it fewer times" : ""}${!autoFps() && fps() > 2 ? " or try Auto / a lower frame rate" : ""}</span>`;
+    else if (len > maxQ90 * 1.02 && !Object.values(qAt).some((s) => len <= s * 1.02)) capEl.innerHTML = `<span style="color:var(--pink)">probably too long even at the lowest quality${fps() > 2 ? " — try a lower frame rate" : ""}</span>${longNote}`;
     else if (len > maxQ90 * 1.02) capEl.innerHTML = `<span style="color:var(--sun1)">${qNote}: picture quality will be lowered to fit</span>${longNote}`;
     else capEl.innerHTML = `about <b>${maxQ90.toFixed(0)} s</b> at full quality ✓${longNote}`;
     guide();
@@ -238,8 +253,8 @@ const Encoder = (() => {
     $("#e-cap").textContent = "measuring…";
     try {
       const len = Math.max(1, tout - tin);
-      const r = await api("/api/encoder/estimate", { start: tin, duration: len, fit: fit(), fps: fps(), layout: $("input[name=layout]:checked").value });
-      maxQ90 = r.max_seconds_q90; LIMIT = autoFps() ? MAXF / 5 : (r.limit || LIMIT); FACTORY = r.factory_max || FACTORY; qAt = r.seconds_at_q || {};
+      const r = await api("/api/encoder/estimate", { start: tin, duration: len, total: total(), fit: fit(), fps: fps(), layout: $("input[name=layout]:checked").value });
+      maxQ90 = r.max_seconds_q90; FACTORY = r.factory_max || FACTORY; qAt = r.seconds_at_q || {};
     } catch (e) {}
     layout();
     drawTape(true);
@@ -297,7 +312,7 @@ const Encoder = (() => {
     return qs.find((k) => len <= qAt[k] * 1.02) || 12;
   }
   function fadeLevel() {            // 1 = full picture/volume, 0 = black/silent (fade-out at the clip's end)
-    const f = +$("#e-fade").value, t = Math.floor(v.currentTime * fps() + 1e-6) / fps();
+    const f = +$("#e-fade").value, t = tin + Math.floor((v.currentTime - tin) * rate() + 1e-6) / rate();
     if (!f || t <= tout - f || t > tout) return 1;     // only inside the clip's last f seconds
     return Math.max(0, (tout - t) / f);
   }
@@ -313,7 +328,7 @@ const Encoder = (() => {
   }
   async function drawTape(force) {
     if (!tapeView || !v.videoWidth) return;
-    const idx = Math.floor(v.currentTime * fps() + 1e-6);
+    const idx = Math.floor((v.currentTime - tin) * rate() + 1e-6);
     if (!force && idx === lastIdx) return;
     if (busy) { pending = true; return; }
     busy = true; lastIdx = idx;
@@ -367,7 +382,7 @@ const Encoder = (() => {
   $("#e-encode").onclick = async () => {
     v.pause();
     $("#e-result").hidden = true;
-    if (total() > LIMIT + 0.01) { const el = $("#e-job2"); el.hidden = false; el.className = "job err"; el.textContent = `At ${fps()} fps a tape holds at most ${LIMIT} seconds${reps() > 1 ? ` (this is ${reps()} × ${(tout - tin).toFixed(1)} s)` : ""}. Drag the end handle in${reps() > 1 ? ", repeat it fewer times" : ""}${!autoFps() && fps() > 5 ? " or pick Auto / a lower frame rate" : ""}.`; return; }
+    if (per() * reps() > capacity()) { const el = $("#e-job2"); el.hidden = false; el.className = "job err"; el.textContent = `At ${fps()} fps a tape holds at most ${(capacity() / rate()).toFixed(2)} seconds${reps() > 1 ? ` (this is ${reps()} × ${(tout - tin).toFixed(1)} s)` : ""}. Drag the end handle in${reps() > 1 ? ", repeat it fewer times" : ""}${!autoFps() && fps() > 2 ? " or pick Auto / a lower frame rate" : ""}.`; return; }
     const body = { start: tin, duration: tout - tin, fit: fit(), fps: fps(), repeat: $("#e-repeat").value, fade_out: +$("#e-fade").value, layout: $("input[name=layout]:checked").value, normalize: $("#e-norm").checked,
                    title: +$("#e-title").value || 21, name: $("#e-name").value };
     $("#e-encode").disabled = true;
@@ -376,10 +391,10 @@ const Encoder = (() => {
       const el = $("#e-result");
       el.hidden = false;
       el.className = "result" + (r.quality < 90 || r.risky ? " warn" : "");
-      el.innerHTML = `<div>Saved <b>${esc(r.name)}</b> · ${r.seconds} s · ${r.frames} frames at ${r.fps} fps · picture quality ${r.quality}${r.quality < 90 ? " (lowered to fit)" : ""} · largest frame ${r.max_frame.toLocaleString()} bytes · ${r.free_kb} KB free</div>
+      el.innerHTML = `<div>Saved <b>${esc(r.name)}</b> · ${r.seconds} s · ${r.frames} frames at ${r.fps} fps · ${r.audio_kbps} kbps audio · picture quality ${r.quality}${r.quality < 90 ? " (lowered to fit)" : ""} · largest frame ${r.max_frame.toLocaleString()} bytes · ${r.free_kb} KB free</div>
         ${r.layout === "compact" ? `<div class="dim" style="margin-top:6px;color:var(--sun1)">Compact layout: factory-style placement with the recovered keystream. Not tested on a TV yet; tell us how it plays!</div>` : ""}
         ${r.repeat > 1 ? `<div class="dim" style="margin-top:6px">The ${r.clip_seconds} s clip plays ${r.repeat} times in a row (${r.seconds} s in total).</div>` : ""}
-        ${r.fps !== 10 ? `<div class="dim" style="margin-top:6px">Saved at ${r.fps} fps so it fits the TV's 512-frame limit. Motion is a little choppier than factory tapes (10 fps).</div>` : ""}
+        ${r.fps !== 10 ? `<div class="dim" style="margin-top:6px">The ${r.fps} fps setting plays at about ${src.timing[r.fps].rate.toFixed(2)} fps on the TV.</div>` : ""}
         ${r.risky ? `<div class="dim" style="margin-top:6px">${r.risky} of ${r.frames} frames sit on parts of the tape where the scrambling key isn't fully confirmed yet. They may show small glitches on the TV.</div>` : `<div class="dim" style="margin-top:6px">Every frame is laid out around the unconfirmed parts of the tape.${r.squeezed ? ` ${r.squeezed} frame(s) had to be made lower quality to squeeze between them.` : ""}</div>`}
         <div class="row"><button class="btn ghost" id="e-toplayer">▶ Preview in Player</button><button class="btn hot" id="e-toflash">⚡ Send to Flasher</button></div>`;
       $("#e-toplayer").onclick = () => { showTab("player"); $("#p-path").value = r.path; Player.open(r.path).catch(() => {}); };
